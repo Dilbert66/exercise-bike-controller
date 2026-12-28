@@ -184,3 +184,14 @@ Shows what the bike is doing and accepts commands (type `help`). Use **Download*
 | `hardware/` | KiCad project, Gerbers, schematics, parts list, perfboard wiring, enclosure sketches |
 | `tests/` | Compile check and simulation against stand-in libraries |
 | `docs/` | Project notes, history, installer notes and pictures |
+| `COPYING.LESSER`, `COPYING` | Licence texts |
+
+## Licence
+
+Copyright (C) 2026 Dilbert66
+
+This project, including the firmware, the hardware design files and the documentation, is free: you can redistribute it and/or modify it under the terms of the GNU Lesser General Public License, version 3 of the License, or (at your option) any later version, as published by the Free Software Foundation.
+
+It is distributed in the hope that it will be useful, but **without any warranty**; without even the implied warranty of merchantability or fitness for a particular purpose. See [COPYING.LESSER](COPYING.LESSER) for the details. It adds permissions to the GNU General Public License, which is in [COPYING](COPYING).
+
+The compiled firmware in `web/firmware/` also contains the Arduino-ESP32 core and its libraries, which have their own licences.

@@ -46,7 +46,7 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
 2. One "moving the wrong way" fault at target 200, cause unknown. Watch the shaft if it recurs.
 3. Echelon level mapping: needs the wiper voltage at the original console's levels.
 4. r36 (supported ranges and training status over Bluetooth) not yet checked in nRF Connect.
-5. README wants a photo of a finished install and a licence.
+5. README wants a photo of a finished install.
 
 ## Before ordering or plugging in
 

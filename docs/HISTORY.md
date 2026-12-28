@@ -1,0 +1,23 @@
+# Development history (December 2026)
+
+A summary written from the working conversation, not a transcript. Order is approximate; there was no version control.
+
+1. **Motor and sensor control.** Calibration and move tests from the serial monitor. Added separate low and high
+   stopping allowances; tuned braking and minimum power against overshoot and jerkiness near the ends.
+2. **Bluetooth (FTMS).** Speed, cadence, distance and resistance control; resistance and estimated power reporting
+   as options; fixes found with nRF Connect and QZ. Cadence set for one magnet on the crank. Speed now returns
+   to zero properly and shows below 7 km/h. A 100 nF capacitor on the speed sensor caused false high readings.
+3. **Wi-Fi and web.** Setup network only collects home Wi-Fi details and opens by itself when needed; the page at
+   bike.local gained live values, log, commands, settings and a setup wizard. Fixed a blank page and constant
+   motor hunting.
+4. **Safety and defaults.** Changes that affect safety need a press on the bike. Calibration now finds the low end
+   and adds a fixed travel range; upper safe limit moved to 3400.
+5. **Installer.** One-click web installer and GitHub workflow.
+6. **Motor power scaling.** Added for higher supply voltages, after rig measurements.
+7. **Board.** Schematic, then a routed PCB around the bike's connectors. Added the lid button header (J3), R9 with
+   bypass jumper JP1 as a hardware current limit, and the lid LED header (J4). Parts list, order spreadsheet and
+   perfboard wiring drawings.
+8. **Enclosure.** Box mounting on the handlebar post discussed and sketched.
+9. **Resistance and power.** 100 levels by default; Echelon power table; settling fixes (r35); supported ranges
+   and training status (r36).
+10. **Documentation.** User README with web page screenshots, this project folder, notes and history.

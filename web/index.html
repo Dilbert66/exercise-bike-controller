@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install the exercise bike controller</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+body{font-family:system-ui,sans-serif;max-width:38rem;margin:0 auto;padding:1rem;line-height:1.5;color:#17202a}
+h1{font-size:1.5rem} h2{font-size:1.15rem;margin-top:1.8rem}
+button{font-size:1.1rem;padding:.7rem 1.4rem;border:0;border-radius:8px;background:#1668c7;color:#fff;cursor:pointer}
+.warn{background:#fff4d6;border:2px solid #e5a800;border-radius:8px;padding:.6rem .9rem}
+table{border-collapse:collapse;width:100%} td,th{border:1px solid #ccd;padding:.25rem .5rem;text-align:left}
+</style></head><body>
+<h1>Exercise bike controller</h1>
+<p>For a classic ESP32 (WROOM) board with 4 MB of flash. You need a computer with Chrome, Edge or Firefox 151 or newer, and a USB <b>data</b> cable.</p>
+
+<h2>1. Wire it up</h2>
+<table>
+<tr><th>Part</th><th>ESP32 pin</th></tr>
+<tr><td>Motor driver (L293D) IN1, pin 2</td><td>GPIO 32</td></tr>
+<tr><td>Motor driver IN2, pin 7</td><td>GPIO 33</td></tr>
+<tr><td>Motor driver EN1,2, pin 1</td><td>GPIO 22</td></tr>
+<tr><td>Position sensor (potentiometer) wiper</td><td>GPIO 34</td></tr>
+<tr><td>Knob (rotary encoder) A, B</td><td>GPIO 18, 19</td></tr>
+<tr><td>Push button to GND (optional)</td><td>GPIO 23</td></tr>
+<tr><td>Speed sensor (other wire to GND)</td><td>GPIO 4</td></tr>
+</table>
+<p class="warn">Power the position sensor from 3.3 V, never 5 V. The motor needs its own supply, with its ground joined to the ESP32 ground.</p>
+
+<h2>2. Install</h2>
+<p>Plug the board into the computer, click <b>Install</b>, and pick the board's serial port.</p>
+<esp-web-install-button manifest="manifest.json">
+  <button slot="activate">Install</button>
+  <span slot="unsupported">This browser cannot install. Use Chrome, Edge or Firefox 151+ on a computer.</span>
+  <span slot="not-allowed">Installing only works when this page is opened over https.</span>
+</esp-web-install-button>
+<p><b>New board:</b> say yes to erasing. <b>Updating a bike:</b> leave erase off, so it keeps its Wi-Fi details and setup.</p>
+<p>No port in the list? Try another cable, then install the USB driver for your board (usually CP210x or CH340).</p>
+
+<h2>3. Connect it</h2>
+<p class="warn">At its first start on the bike, the light blinks fast for 10 seconds, then the resistance motor calibrates itself. Keep clear and stay off the bike. Press the button to cancel. The Bike-Setup network appears after calibration.</p>
+<ol>
+<li>On a phone, join the Wi-Fi network <b>Bike-Setup</b> (password <b>bikesetup</b>) and enter your home Wi-Fi.</li>
+<li>Back on your home Wi-Fi, open <b>http://bike.local</b>.</li>
+<li>A standard bike needs no setup. Change both passwords under <b>Button and passwords</b>.</li>
+<li>Only if your motor, sensor, knob or magnets differ: press <b>Start setup</b> and follow the steps, with nobody on the bike.</li>
+</ol>
+<p>To get back to the Wi-Fi setup later, hold the button while switching the bike on.</p>
+</body></html>

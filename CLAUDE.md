@@ -1,0 +1,13 @@
+# Exercise bike resistance controller (ESP32)
+
+Read `docs/NOTES.md` (current state, rules, open issues) and `docs/HISTORY.md` (how it got here) before changing anything.
+
+- Firmware: `exercise_bike_controller/exercise_bike_controller.ino` (the only source), currently r36. Raise `FIRMWARE_TAG` on every release.
+- Compile check without hardware: `tests/check.sh`
+- Installer: `tools/build.sh` (needs arduino-cli and Arduino-ESP32 core 3.3.13)
+
+## Keep these behaviors
+- Safety limits, recalibration, options/password changes, setup start and factory reset need confirmation at the bike.
+- The motor is never left running while a web request blocks.
+- Calibration after a restart runs before the radios start, after a cancelable 10 s warning.
+- Wi-Fi setup never interrupts a ride.

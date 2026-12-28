@@ -1,0 +1,74 @@
+# Project notes (as of 28 December 2026)
+
+## Goal
+
+Others can build this and install it on the same bike model (Echelon Connect, EX-4S style), using the bike's
+existing connectors and sensors, with a one-click web installer and a custom board.
+
+## Setup
+
+- ESP32 WROOM 30-pin devkit, 4 MB, Arduino-ESP32 core 3.x, "Huge APP" partition.
+- Test rig: 9 V battery (about 7.5 V on the L293D), motor power 92, Arduino IDE on Linux, nRF Connect and QZ Fitness.
+- PCBs ordered through JLCPCB; the builder is in Canada.
+- Plan: hand-wired perfboard prototype first (`hardware/bike_perfboard_wiring.pdf`, at least 40 x 32 holes).
+
+## Pins
+
+MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed sensor 4, LED 2.
+
+## Connectors
+
+- J1 (Molex SL 9-pin 0705430008): 1,2 9 V AC; 3 speed; 4 GND; 5 3V3; 6 pot wiper; 7 pot GND; 8 motor OUT2; 9 motor OUT1
+- J2 (JST-XH 3-pin, knob): 1 GPIO19; 2 GND; 3 GPIO18
+- J3 lid button (parallel to SW1); J4 lid LED (parallel to D6; pin 1 +)
+- JP1: on = bypass R9; off = 12 ohm in series with the motor
+
+## Power and motor
+
+- Bike supply 9 V AC (rated 3 A), bridge rectified. Motor supply estimated at 10-12 V DC; not measured.
+- Motor measures 18 ohm. The original console put about 3.1 V on it.
+- Rig readings at 7.59 V supply: 90 % power gave 2.8-3.0 V at the motor; 75 % did not move it at the low end.
+- Firmware default motor power is 40 %, probably too low for the new board. Untested starting points:
+  about 80 % with JP1 off, 55 % with JP1 on.
+
+## Calibration and firmware defaults
+
+- Finds the low end, then adds the travel range (2430 counts; 0 = find both ends). Counts are 12-bit ADC, 0-4095.
+- Safe limits 30 to 3400; stopping allowance 170 low, 80 high.
+- PWM mode. Apps see and send resistance 0-100. Power is estimated from a measured Echelon table
+  (its levels 1-32 are assumed to spread evenly over 0-100 %).
+- Settings saved from the web page override compiled defaults.
+
+## Open items
+
+1. Moving down, the pot reads about 40-75 counts low while driven. r35 helps; a stop-then-continue remains.
+   Untested ideas: down braking 150 -> 80; a separate wire for pot ground; per-direction correction.
+2. One "moving the wrong way" fault at target 200, cause unknown. Watch the shaft if it recurs.
+3. Echelon level mapping: needs the wiper voltage at the original console's levels.
+4. r36 (supported ranges and training status over Bluetooth) not yet checked in nRF Connect.
+5. README wants a photo of a finished install and a licence.
+
+## Before ordering or plugging in
+
+- Fit checks in `hardware/kicad/README.txt`; run the electrical rules check.
+- On the bike harness: no continuity between J1 ground pins (4, 7) and AC pins (1, 2).
+
+## Verification status
+
+- Board: design rule check had 0 unconnected pads and 0 footprint errors (35 library-configuration warnings). Never built.
+- Firmware: `tests/check.sh` passes its 7 option combinations against stand-in libraries. This is not a real
+  ESP32 build. The simulation scenarios in `tests/` were not re-run for this hand-off, and one `jerk` case is
+  expected to fail (its target is beyond the 3400 limit). Run them from inside `tests/` with `build.sh`.
+- Web installer page not tried in a browser; GitHub workflow never run.
+- Not compiled for ESP32-C3 (and the board does not fit it).
+
+## Not in this folder
+
+Board generator scripts (they contain paths from the cloud workspace) and early experiment sketches.
+Edit the board in KiCad from `hardware/kicad/`.
+
+## Ideas, not done
+
+Grade-to-resistance settings on the web page (flat = 20 % now); automatic motor tuning; millivolt-based travel;
+ESP32-C3 port; printable 1:1 layout. Enclosure plan: ABS box about 125 x 100 x 60 mm strapped to the handlebar
+post (no 3D printer), connectors facing up under cover from sweat.

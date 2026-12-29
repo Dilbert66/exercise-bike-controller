@@ -186,6 +186,12 @@ Shows what the bike is doing and accepts commands (type `help`). Use **Download*
 | `docs/` | Project notes, history, installer notes and pictures |
 | `COPYING.LESSER`, `COPYING` | Licence texts |
 
+## How this was made
+
+Dilbert66 designed and tested this project with the help of [Claude](https://claude.com), an AI assistant made by Anthropic. Claude helped write the firmware, the board design and this documentation.
+
+The firmware has been tried on one Echelon Connect bike and a bench rig. The circuit board has not been built yet, and no independent engineer has reviewed the design. Check the schematic and the safety limits yourself before you build it.
+
 ## Licence
 
 Copyright (C) 2026 Dilbert66

@@ -22,4 +22,5 @@ A summary written from the working conversation, not a transcript. Order is appr
    and training status (r36).
 10. **Documentation.** User README with web page screenshots, this project folder, notes and history.
 11. **Public installer.** The install page went live on GitHub Pages. The first install on a real board restarted
-    endlessly, because its flash chip refuses QIO mode. Builds now use DIO mode (r37, no other change).
+    endlessly, because its flash chip refuses QIO mode. Builds now use DIO mode (r37, no other change), which
+    starts normally on that board.

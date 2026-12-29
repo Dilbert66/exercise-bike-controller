@@ -71,7 +71,15 @@ On the board:
 
 Do this before connecting the board to the bike.
 
-**Web installer:** publish the `web/` folder on any HTTPS host (`docs/web-installer.md` explains GitHub Pages). Open the page in Chrome or Edge on a computer, plug in the ESP32 and click **Install**. Choose to erase on a new board; do not erase when updating.
+**Web installer:** open **[the install page](https://dilbert66.github.io/exercise-bike-controller/)** in Chrome or Edge on a computer, plug in the ESP32 and click **Install**. Choose to erase on a new board; do not erase when updating.
+
+If it says **"Failed to initialize"**:
+
+- Hold the board's **BOOT** button, click **Install**, and let go once the progress starts.
+- Close any other program that uses the port, such as a serial monitor.
+- Try another USB port, directly on the computer rather than through a hub, and another **data** cable.
+
+To publish your own copy of the install page, see `docs/web-installer.md`.
 
 **Or Arduino IDE:** open `exercise_bike_controller/exercise_bike_controller.ino` and select:
 

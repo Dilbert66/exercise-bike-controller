@@ -21,3 +21,5 @@ A summary written from the working conversation, not a transcript. Order is appr
 9. **Resistance and power.** 100 levels by default; Echelon power table; settling fixes (r35); supported ranges
    and training status (r36).
 10. **Documentation.** User README with web page screenshots, this project folder, notes and history.
+11. **Public installer.** The install page went live on GitHub Pages. The first install on a real board restarted
+    endlessly, because its flash chip refuses QIO mode. Builds now use DIO mode (r37, no other change).

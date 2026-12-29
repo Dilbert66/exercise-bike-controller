@@ -2,7 +2,7 @@
 
 Read `docs/NOTES.md` (current state, rules, open issues) and `docs/HISTORY.md` (how it got here) before changing anything.
 
-- Firmware: `exercise_bike_controller/exercise_bike_controller.ino` (the only source), currently r36. Raise `FIRMWARE_TAG` on every release.
+- Firmware: `exercise_bike_controller/exercise_bike_controller.ino` (the only source), currently r37. Raise `FIRMWARE_TAG` on every release.
 - Compile check without hardware: `tests/check.sh`
 - Installer: `tools/build.sh` (needs arduino-cli and Arduino-ESP32 core 3.3.13)
 

@@ -1,4 +1,4 @@
-# Project notes (as of 28 December 2026)
+# Project notes (as of 29 December 2026)
 
 ## Goal
 
@@ -59,7 +59,8 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
 - Firmware: `tests/check.sh` passes its 7 option combinations against stand-in libraries. This is not a real
   ESP32 build. The simulation scenarios in `tests/` were not re-run for this hand-off, and one `jerk` case is
   expected to fail (its target is beyond the 3400 limit). Run them from inside `tests/` with `build.sh`.
-- Web installer page not tried in a browser; GitHub workflow never run.
+- Web installer: the GitHub workflow publishes it, and it installed r36 on a real board, which then restarted
+  endlessly (flash mode QIO). r37 is built with DIO to fix that; not yet confirmed on that board.
 - Not compiled for ESP32-C3 (and the board does not fit it).
 
 ## Not in this folder

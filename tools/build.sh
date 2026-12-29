@@ -6,7 +6,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CLI="${ARDUINO_CLI:-arduino-cli}"
 SKETCH="$ROOT/exercise_bike_controller"
 OUT="$ROOT/build"
-FQBN="esp32:esp32:esp32:PartitionScheme=huge_app"
+# DIO: some boards restart endlessly with the default flash mode, QIO ("Failed to set QIE bit").
+FQBN="esp32:esp32:esp32:PartitionScheme=huge_app,FlashMode=dio"
 
 "$CLI" compile --fqbn "$FQBN" --output-dir "$OUT" "$@" "$SKETCH"
 

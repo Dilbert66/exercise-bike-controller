@@ -14,7 +14,7 @@ It gives you:
 
 ## Project status: read this first
 
-- This is a **hobby prototype**. The firmware (r36) has been developed with one Echelon Connect bike and a bench rig. **The circuit board has not yet been built or tested.**
+- This is a **hobby prototype**. The firmware (r37) has been developed with one Echelon Connect bike and a bench rig. **The circuit board has not yet been built or tested.**
 - Other bikes, including other Echelon models, may use different wiring. **Check yours with a meter before plugging in.**
 - **Power figures are estimates.** The bike has no power meter.
 - Expect to lose the original console's functions. Fitting this may void your warranty.
@@ -78,6 +78,7 @@ Do this before connecting the board to the bike.
 - Arduino-ESP32 core 3.x (tested build: 3.3.13)
 - Board: **ESP32 Dev Module**
 - Partition scheme: **Huge APP**
+- Flash mode: **DIO** (some boards restart endlessly with QIO, the default)
 
 ## 2. Fit it to the bike
 

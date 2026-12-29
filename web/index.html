@@ -34,6 +34,12 @@ table{border-collapse:collapse;width:100%} td,th{border:1px solid #ccd;padding:.
 </esp-web-install-button>
 <p><b>New board:</b> say yes to erasing. <b>Updating a bike:</b> leave erase off, so it keeps its Wi-Fi details and setup.</p>
 <p>No port in the list? Try another cable, then install the USB driver for your board (usually CP210x or CH340).</p>
+<p><b>"Failed to initialize"?</b></p>
+<ul>
+<li>Hold the board's <b>BOOT</b> button, click <b>Install</b>, and let go once the progress starts.</li>
+<li>Close any other program that uses the port, such as a serial monitor.</li>
+<li>Try another USB port, directly on the computer rather than through a hub, and another <b>data</b> cable.</li>
+</ul>
 
 <h2>3. Connect it</h2>
 <p class="warn">At its first start on the bike, the light blinks fast for 10 seconds, then the resistance motor calibrates itself. Keep clear and stay off the bike. Press the button to cancel. The Bike-Setup network appears after calibration.</p>

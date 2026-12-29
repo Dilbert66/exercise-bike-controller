@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Install the exercise bike controller</title>
-<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 <style>
 body{font-family:system-ui,sans-serif;max-width:38rem;margin:0 auto;padding:1rem;line-height:1.5;color:#17202a}
 h1{font-size:1.5rem} h2{font-size:1.15rem;margin-top:1.8rem}
@@ -27,6 +27,7 @@ table{border-collapse:collapse;width:100%} td,th{border:1px solid #ccd;padding:.
 
 <h2>2. Install</h2>
 <p>Plug the board into the computer, click <b>Install</b>, and pick the board's serial port.</p>
+<p id="retry" class="warn" hidden><b>The last try did not work.</b> Hold the board's <b>BOOT</b> button, click <b>Install</b>, choose the port again, and let go once the progress starts. More help is below the button.</p>
 <esp-web-install-button manifest="manifest.json">
   <button slot="activate">Install</button>
   <span slot="unsupported">This browser cannot install. Use Chrome, Edge or Firefox 151+ on a computer.</span>
@@ -50,4 +51,21 @@ table{border-collapse:collapse;width:100%} td,th{border:1px solid #ccd;padding:.
 <li>Only if your motor, sensor, knob or magnets differ: press <b>Start setup</b> and follow the steps, with nobody on the bike.</li>
 </ol>
 <p>To get back to the Wi-Fi setup later, hold the button while switching the bike on.</p>
+<script>
+// After a failed install the installer can keep the serial port locked, so another try would hang.
+// "Back" on the failure screen therefore reloads the page, which always frees the port.
+// This reads the installer's own _installState: check it still works before changing the version at the top.
+const retry=document.getElementById('retry');
+try{if(sessionStorage.getItem('installFailed')){sessionStorage.removeItem('installFailed');retry.hidden=false;retry.scrollIntoView({block:'center'});}}catch(e){}
+new MutationObserver(changes=>{
+  for(const c of changes){
+    const d=c.target;
+    if(c.type!=='attributes'||d.localName!=='ewt-install-dialog')continue;
+    if(d.getAttribute('state')!=='INSTALL'&&d._installState&&d._installState.state==='error'){
+      try{sessionStorage.setItem('installFailed','1');}catch(e){}
+      location.reload();
+    }
+  }
+}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['state']});
+</script>
 </body></html>

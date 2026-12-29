@@ -22,12 +22,15 @@ cp "$BOOT_APP0"                                       "$ROOT/web/firmware/boot_a
 cp "$OUT/exercise_bike_controller.ino.bin"            "$ROOT/web/firmware/firmware.bin"
 
 VERSION="$(sed -nE 's/^const char\* +FIRMWARE_TAG *= *"([^"]+)".*/\1/p' "$SKETCH/exercise_bike_controller.ino")"
+# new_install_improv_wait_time 0: the firmware has no "Improv" Wi-Fi setup. Looking for it is the "Connecting" screen,
+# which could hang after a failed install.
 # Four separate parts, so the saved settings (flash 0x9000-0xDFFF) are not overwritten by an update.
 cat > "$ROOT/web/manifest.json" <<JSON
 {
   "name": "Exercise bike controller",
   "version": "${VERSION}",
   "new_install_prompt_erase": true,
+  "new_install_improv_wait_time": 0,
   "builds": [
     {
       "chipFamily": "ESP32",

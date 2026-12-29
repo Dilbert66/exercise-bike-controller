@@ -1,6 +1,6 @@
 {
   "name": "Exercise bike controller",
-  "version": "r37",
+  "version": "r38",
   "new_install_prompt_erase": true,
   "builds": [
     {

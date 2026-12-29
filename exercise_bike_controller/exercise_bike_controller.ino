@@ -384,7 +384,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r37";
+const char*    FIRMWARE_TAG          = "r38";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -2278,6 +2278,9 @@ button:disabled{opacity:.5}
 .warn{background:#fff4d6;border:2px solid #e5a800}
 .ok{background:#e3f6e6;border:2px solid #2e9d4a}
 .bad{background:#fde7e7;border:2px solid #d33}
+.note{border-radius:10px;padding:.6rem .8rem;margin:.6rem 0}
+.spin{display:inline-block;width:1em;height:1em;margin-right:.5rem;vertical-align:-.15em;box-sizing:border-box;border:3px solid #e5a800;border-right-color:transparent;border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 [hidden]{display:none!important}
 </style></head><body><main>
 <h1>Bike Wi-Fi setup</h1>
@@ -2290,6 +2293,8 @@ button:disabled{opacity:.5}
 <div class="field"><label for="ssid">Network name</label>
 <div class="row"><input id="ssid" type="text" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false">
 <button id="scan" class="secondary" type="button">Find networks</button></div>
+<div id="busy" class="note warn" role="status" hidden><span class="spin"></span>Searching for networks. This takes a few seconds, please wait.</div>
+<div id="netmsg" class="help" role="status"></div>
 <div id="nets"></div></div>
 <div class="field"><label for="pass">Password</label>
 <div class="row"><input id="pass" type="password" maxlength="63" autocomplete="off">
@@ -2313,26 +2318,36 @@ button:disabled{opacity:.5}
 </main>
 <script>
 const $=id=>document.getElementById(id);
+const wait=ms=>new Promise(done=>setTimeout(done,ms));
+let searching=false,polling=false,joining=false;
 async function getJson(url,opts){const r=await fetch(url,opts);return r.json();}
+async function askJson(url,ms){       // gives up after a while: during a search the bike misses some requests
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+  try{return await getJson(url,{signal:c.signal,cache:'no-store'});}finally{clearTimeout(t);}
+}
+function buttons(){$('connect').disabled=searching||joining;$('scan').disabled=searching||joining;$('scan').textContent=searching?'Searching ...':'Find networks';}
 function show(msg,cls){const r=$('result');r.hidden=!msg;r.className='box '+(cls||'');r.textContent=msg||'';}
 function strength(rssi){return rssi>-60?'strong':(rssi>-75?'good':'weak');}
 async function poll(){
+  if(polling||searching)return;
+  polling=true;
   try{
-    const s=await getJson('/api/wifi/status');
+    const s=await askJson('/api/wifi/status',6000);
     $('conn').hidden=true;
     if(s.why){$('why').hidden=false;$('why').textContent=s.why+(s.auto?' The bike opened this setup by itself. To ride without Wi-Fi, press the button on the bike or use "Ride now" below. Otherwise this setup ends by itself after a few minutes.':'');}
     else{$('why').hidden=true;}
     $('saved').textContent=s.saved?('Saved network: '+s.savedSsid):'No Wi-Fi saved yet.';
     $('forget').hidden=!s.saved;
-    $('connect').disabled=(s.state==='connecting');
+    joining=(s.state==='connecting');buttons();
     if(s.state==='connecting')show('Trying to connect to '+s.ssid+' ... this can take up to 20 seconds, and this page may pause for a moment.','warn');
     else if(s.state==='ok')show('Connected to '+s.ssid+' and saved it. The bike was given the address '+s.ip+'. Now press "Finish and restart the bike", then open http://'+s.ip+' or http://bike.local on a phone or computer on that network.','ok');
     else if(s.state==='fail')show(s.msg,'bad');
-  }catch(e){$('conn').hidden=false;}
+  }catch(e){if(!searching)$('conn').hidden=false;}
+  polling=false;
 }
 function showNets(list){
   const box=$('nets');box.textContent='';
-  if(!list.length){box.textContent='No networks found. Move the bike closer to the router, or type the name.';return;}
+  $('netmsg').textContent=list.length?'Tap your network:':'No networks found. Move the bike closer to the router, or type the name.';
   for(const n of list){
     const b=document.createElement('button');b.type='button';b.className='secondary';b.style.margin='.2rem .2rem 0 0';
     b.textContent=n.ssid+(n.open?' (open)':'')+' - '+strength(n.rssi);
@@ -2340,13 +2355,24 @@ function showNets(list){
     box.appendChild(b);
   }
 }
-async function scan(){
-  $('nets').textContent='Looking for networks ... this page may pause for a moment.';
-  try{
-    const r=await getJson('/api/wifi/scan');
-    if(r.scanning){setTimeout(scan,1500);return;}
-    showNets(r.nets||[]);
-  }catch(e){setTimeout(scan,2000);}
+// One search at a time. The list stays on the page until the new one is ready.
+async function search(fresh){
+  if(searching||joining)return;
+  searching=true;buttons();$('busy').hidden=false;$('netmsg').textContent='';
+  const end=Date.now()+15000;let list=null,start=fresh;
+  while(!list&&Date.now()<end){
+    try{
+      const r=await askJson('/api/wifi/scan'+(start?'?start=1':''),4000);
+      if(r.scanning)start=false;
+      else if(r.ready)list=r.nets;
+      else start=true;                // nothing found yet, or the search failed: (re)start it
+    }catch(e){}
+    if(!list)await wait(700);
+  }
+  searching=false;buttons();$('busy').hidden=true;
+  if(list)showNets(list);
+  else $('netmsg').textContent='The search did not finish. Check that your phone is still on the Bike-Setup Wi-Fi and try again, or type the name.';
+  poll();
 }
 async function connect(){
   const body=new URLSearchParams();body.append('ssid',$('ssid').value);body.append('pass',$('pass').value);
@@ -2360,14 +2386,14 @@ async function leave(url,args,question,text){
   try{await getJson(url,{method:'POST',body:new URLSearchParams(args)});}catch(e){}
   ended(text);
 }
-$('scan').addEventListener('click',scan);
+$('scan').addEventListener('click',()=>search(true));
 $('show').addEventListener('click',()=>{const p=$('pass');p.type=(p.type==='password')?'text':'password';$('show').textContent=(p.type==='password')?'Show':'Hide';});
 $('connect').addEventListener('click',connect);
 $('forget').addEventListener('click',async()=>{if(!confirm('Forget the saved Wi-Fi?'))return;try{await getJson('/api/wifi/forget',{method:'POST'});}catch(e){}poll();});
 $('exit').addEventListener('click',()=>leave('/api/exit',{},'Restart the bike now?','The bike is restarting. You can close this page and reconnect your phone to your normal Wi-Fi.'));
 $('ridenow').addEventListener('click',()=>leave('/api/wifi/skip',{forever:'0'},'Restart the bike and ride now?','The bike is restarting. You can close this page.'));
 $('btonly').addEventListener('click',()=>leave('/api/wifi/skip',{forever:'1'},'Forget any saved Wi-Fi and use Bluetooth only?','The bike is restarting, with Bluetooth only. You can close this page.'));
-poll();setInterval(poll,1000);
+search(false);setInterval(poll,1000);   // the bike already searched when it started: show that list
 </script></body></html>
 )rawliteral";
 
@@ -2735,6 +2761,12 @@ uint32_t wtStarted = 0;
 volatile uint8_t wtReason = 0;                  // why the router turned the bike away (from the Wi-Fi driver), 0 = nothing reported
 bool wtRetried = false;
 
+String   scanNets = "";                         // setup page: the networks found by the last search (JSON list)
+bool     scanReady = false;                     // a search has finished, scanNets is valid
+bool     scanWanted = false;                    // start a search soon (after the reply has reached the phone)
+bool     scanRunning = false;
+uint32_t scanAskedAt = 0, scanDoneAt = 0;
+
 // What the Wi-Fi driver says about a failed join (shown to the owner and written in the log)
 const char* wifiReasonText(uint8_t r) {
   switch (r) {
@@ -2928,13 +2960,28 @@ void handleWifiStatus() {
   sendJson(200, j);
 }
 
-// A scan takes a couple of seconds, during which the setup network pauses: the page asks again until it is done.
-void handleWifiScan() {
-  setupTouch();
+// The setup network pauses while the radio searches the other channels. So there is one search at a time, its result
+// is kept, and asking again during a search (or just after one) does not start another.
+void wifiScanRequest() {
+  if (scanWanted || scanRunning) return;
+  scanWanted = true;
+  scanAskedAt = millis();
+}
+
+// Called every pass of the setup loop: starts a wanted search and collects its result
+void wifiScanStep(uint32_t now) {
+  if (scanWanted && wtState != WT_CONNECTING && (int32_t)(now - scanAskedAt) >= 200) {
+    scanWanted = false;
+    scanRunning = (WiFi.scanNetworks(true, false, false, 120) == WIFI_SCAN_RUNNING);   // at most 120 ms per channel (normally 300)
+    if (!scanRunning) BikeLog.println("Setup: the search for networks could not start.");
+    return;
+  }
+  if (!scanRunning) return;
   int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_FAILED) { WiFi.scanNetworks(true); sendJson(200, "{\"scanning\":true}"); return; }
-  if (n == WIFI_SCAN_RUNNING) { sendJson(200, "{\"scanning\":true}"); return; }
-  String j = "{\"scanning\":false,\"nets\":[";
+  if (n == WIFI_SCAN_RUNNING) return;
+  scanRunning = false;
+  if (n < 0) { BikeLog.println("Setup: the search for networks failed."); return; }
+  String j = "[";
   int shown = 0;
   for (int i = 0; i < n && shown < 12; i++) {          // results come strongest first; show each name once
     String name = WiFi.SSID(i);
@@ -2947,9 +2994,19 @@ void handleWifiScan() {
        + ",\"open\":" + (WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "true" : "false") + "}";
     shown++;
   }
-  j += "]}";
   WiFi.scanDelete();
-  sendJson(200, j);
+  scanNets = j + "]";
+  scanReady = true;
+  scanDoneAt = now;
+  BikeLog.printf("Setup: found %d networks in %lu ms\n", shown, (unsigned long)(now - scanAskedAt));
+}
+
+// ?start=1 asks for a new search; without it the page gets the last result, or hears that a search is running
+void handleWifiScan() {
+  setupTouch();
+  if (webServer.arg("start") == "1" && !(scanReady && millis() - scanDoneAt < 3000)) wifiScanRequest();
+  if (scanWanted || scanRunning) { sendJson(200, "{\"scanning\":true}"); return; }
+  sendJson(200, String("{\"scanning\":false,\"ready\":") + (scanReady ? "true" : "false") + ",\"nets\":" + (scanReady ? scanNets : String("[]")) + "}");
 }
 
 void handleWifiConnect() {
@@ -2962,6 +3019,8 @@ void handleWifiConnect() {
     return;
   }
   if (wtState == WT_CONNECTING) { sendError("The bike is still trying the previous network. Please wait a moment."); return; }
+  if (scanRunning) { sendError("The bike is still searching for networks. Please try again in a few seconds."); return; }
+  scanWanted = false;
   wtSsid = ssid;
   wtPass = pass;
   wtMsg = "";
@@ -3840,6 +3899,8 @@ void setupModeBegin() {
   webServer.on("/api/exit", HTTP_POST, handleExit);
   webServer.onNotFound(handleRedirect);
   webServer.begin();
+  WiFi.setScanTimeout(10000);                           // a search that never reports back counts as failed after 10 s
+  wifiScanRequest();                                    // search now, before a phone joins: the page then opens with the list
 
   setupLastActivity = millis();
   BikeLog.println();
@@ -3868,6 +3929,7 @@ void setupLoop() {
   dnsServer.processNextRequest();
   webServer.handleClient();
   wifiTestStep(now);
+  wifiScanStep(now);
 
   static int lastStations = 0;               // phones currently joined to the Bike-Setup network
   int stations = WiFi.softAPgetStationNum();

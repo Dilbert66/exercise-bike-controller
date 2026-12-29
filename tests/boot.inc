@@ -38,6 +38,21 @@ static void scenarioRun() {
       check(contains(st, "Neighbour <b>\\\"WiFi\\\"</b>"), "a hostile network name is escaped in the JSON (the page shows it as text only)");
       check(contains(st, "\"open\":true") && contains(st, "\"open\":false"), "open and protected networks are told apart");
 
+      // pressing "Find networks" again and again
+      int calls = WiFi.scanCalls;
+      check(calls == 1, "the bike searched once by itself at start");
+      http("GET", "/api/wifi/scan", {{"start", "1"}});
+      check(contains(webServer.lastBody, "HomeNet"), "asking again right after a search returns its list, without a new search");
+      run(4);
+      st = http("GET", "/api/wifi/scan");
+      check(contains(st, "HomeNet") && WiFi.scanCalls == calls, "the list is kept: reading it does not start a search");
+      for (int i = 0; i < 8; i++) { st = http("GET", "/api/wifi/scan", {{"start", "1"}}); check(contains(st, "\"scanning\":true"), "a new search is running"); run(0.2); }
+      st = http("POST", "/api/wifi/connect", {{"ssid", "HomeNet"}, {"pass", "secret123"}});
+      check(webServer.lastCode == 400 && contains(st, "still searching") && wtState == WT_IDLE, "joining a network during a search is refused");
+      run(3);
+      st = http("GET", "/api/wifi/scan");
+      check(contains(st, "\"scanning\":false") && contains(st, "HomeNet") && WiFi.scanCalls == calls + 1, "8 presses gave one search");
+
       // refusals
       st = http("POST", "/api/wifi/connect", {{"ssid", ""}, {"pass", "whatever1"}});
       check(webServer.lastCode == 400 && contains(st, "network name"), "empty network name refused");

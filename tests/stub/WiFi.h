@@ -55,7 +55,9 @@ class WiFiClass {
   }
   IPAddress localIP() { return connected ? IPAddress(192, 168, 1, 50) : IPAddress(); }
   int RSSI() { return connected ? -58 : 0; }
-  int scanNetworks(bool async = false, bool = false) { scanState = -1; scanStart = g_us; return -1; }
+  void setScanTimeout(uint32_t) {}
+  int scanCalls = 0;
+  int scanNetworks(bool async = false, bool = false, bool = false, uint32_t = 300) { scanCalls++; scanState = -1; scanStart = g_us; return -1; }
   int16_t scanComplete() { if (scanState == -1 && g_us - scanStart > 2000000) scanState = (int)g_nets.size(); return (int16_t)scanState; }
   void onEvent(void (*cb)(arduino_event_id_t, arduino_event_info_t)) {}
   void setSleep(bool) {}

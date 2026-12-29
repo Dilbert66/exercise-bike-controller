@@ -24,3 +24,6 @@ A summary written from the working conversation, not a transcript. Order is appr
 11. **Public installer.** The install page went live on GitHub Pages. The first install on a real board restarted
     endlessly, because its flash chip refuses QIO mode. Builds now use DIO mode (r37, no other change), which
     starts normally on that board.
+12. **Finding networks (r38).** Every press of "Find networks" started another search, so the list appeared and
+    disappeared and the page was slow. Now there is one search at a time with a "Searching" notice, each search is
+    shorter, and the bike searches once at start so the setup page opens with the list.

@@ -63,6 +63,7 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   endlessly (flash mode QIO). r37 is built with DIO to fix that: on 29 December 2026 it started normally on
   that board (checked up to the Wi-Fi setup screen) and installed from the web page. The board's USB
   connection had been dropping; the install worked after changing the USB port and holding BOOT.
+- r38 (the "Find networks" search on the setup page) passes the simulated setup tests; not yet tried on a real board.
 - Not compiled for ESP32-C3 (and the board does not fit it).
 
 ## Not in this folder

@@ -9,8 +9,14 @@ Replace the bike's original controller with an inexpensive ESP32 board that you 
 It gives you:
 
 - **Motorised resistance**, set with the bike's knob or by a phone or tablet app.
-- **Bluetooth (FTMS indoor bike)**: speed, cadence, distance, resistance and estimated power for apps such as QZ (qdomyos-zwift). Apps can also set the resistance, directly or from a road grade.
+- **Bluetooth (FTMS indoor bike)**: speed, cadence, distance, resistance and estimated power for apps such as QZ. Apps can also set the resistance, directly or from a road grade.
 - **A web page on your home Wi-Fi** (`http://bike.local`) for live values, settings, calibration and a log.
+
+## Companion app: QZ (qdomyos-zwift)
+
+This firmware is designed to work together with **[QZ (qdomyos-zwift)](https://github.com/cagnulein/qdomyos-zwift)**, a companion project. The bike sends its numbers to QZ over Bluetooth, and QZ can show them, change the resistance, and pass everything on to Zwift and other training apps.
+
+QZ is a separate project by cagnulein, with its own licence and support. For downloads and help, see its page: <https://github.com/cagnulein/qdomyos-zwift>
 
 ## Project status: read this first
 
@@ -120,7 +126,7 @@ No Wi-Fi? Choose **Bluetooth only, do not ask again**.
 | Hold the button while switching on | Open the Wi-Fi setup |
 | Hold it for 10 seconds while switching on | Also reset the passwords |
 
-**Apps:** in your app, search for a bike called **ESP32 Bike**. You do not need to pair it in the phone's Bluetooth settings first.
+**Apps:** in QZ (or another app that supports FTMS bikes), search for a bike called **ESP32 Bike**. You do not need to pair it in the phone's Bluetooth settings first.
 
 ## The web page
 

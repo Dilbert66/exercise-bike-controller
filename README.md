@@ -160,6 +160,8 @@ What the bike reports to apps. The defaults are a good start. Saved without conf
 
 **Keep knob turns while an app sets the hills** (on by default): when an app sends the road grade, a turn of the knob is added to it, until you turn it back or the app disconnects. Switch it off if the app should always decide.
 
+During such a ride the page shows both parts, for example *app 22 % + knob 5 % = 27 %*. **Make this my normal** saves the knob part, so every later app ride starts from there. You can also type it in as **My normal for app hills** (0 = standard). It is only used while knob turns are kept.
+
 <img src="docs/images/web-apps.png" width="360" alt="App settings">
 
 ### Button, passwords and motor tuning

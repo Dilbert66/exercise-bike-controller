@@ -35,3 +35,5 @@ A summary written from the working conversation, not a transcript. Order is appr
     r42 keeps what was learned across restarts.
 15. **Knob during app rides (r43).** A turn of the knob used to be undone by the app's next road grade. It is now kept on
     top of the grade, as an option on the web page (on by default).
+16. **"Make this my normal" (r44).** The web page shows what the app and the knob each add during an app ride, and can save
+    the knob part for every later ride.

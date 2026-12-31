@@ -257,7 +257,7 @@ struct SettingDef {
 };
 enum SettingGroup { GROUP_LIMITS = 0, GROUP_APPS = 1 };   // safety limits (confirmed at the bike) / what the apps are told (no confirmation)
 enum SettingId { SET_HARD_MIN = 0, SET_HARD_MAX = 1, SET_ALLOW_LOW = 2, SET_ALLOW_HIGH = 3,
-                 SET_TRAVEL = 4, SET_BLE_RES = 5, SET_BLE_PWR = 6, SET_PWR_A = 7, SET_PWR_B = 8, SET_RES_SET_MAX = 9, SET_RES_REP_MAX = 10, SET_PWR_TABLE = 11, SET_KNOB_GRADE = 12 };   // order of SETTINGS[]
+                 SET_TRAVEL = 4, SET_BLE_RES = 5, SET_BLE_PWR = 6, SET_PWR_A = 7, SET_PWR_B = 8, SET_RES_SET_MAX = 9, SET_RES_REP_MAX = 10, SET_PWR_TABLE = 11, SET_KNOB_GRADE = 12, SET_GRADE_ADJ = 13 };   // order of SETTINGS[]
 enum PendingKind { PEND_LIMITS = 0, PEND_RECAL = 1, PEND_SETUP = 2, PEND_RESET = 3, PEND_OPTS = 4 };                   // what a waiting confirmation is for
 struct BikeOptions { int ctrl, minUp, minDn, tauUp, tauDn, btn, pwr; String apPass, webPass; bool webOff; };   // the web page options
 
@@ -386,7 +386,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r43";
+const char*    FIRMWARE_TAG          = "r44";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -402,6 +402,7 @@ const int  POWER_TABLE_DEFAULT = 1;              // 1 = power from the measured 
 const int  RES_SET_MAX_DEFAULT    = 100;         // when an app SETS the resistance, this number (in tenths) means 100%: 100 = 10.0
 const int  RES_REPORT_MAX_DEFAULT = 100;         // in the bike data, 100% resistance is reported as this number
 const int  KNOB_ON_GRADE_DEFAULT  = 1;           // while an app sends the road grade: 1 = turning the knob adds to it, 0 = the app's next grade replaces it
+const int  GRADE_ADJUST_MIN = -20, GRADE_ADJUST_MAX = 80;   // range of "My normal for app hills" (% of the range)
 const int  FTMS_RESISTANCE_BYTES  = 2;           // width of the resistance field in the bike data: 2 (the standard, signed 16-bit).
                                                  //   Use 1 only if an app mis-reads power or time once resistance is on.
 
@@ -515,6 +516,7 @@ int  pwrA = POWER_A_DEFAULT, pwrB = POWER_B_DEFAULT;        // the simple power 
 int  pwrTable = POWER_TABLE_DEFAULT;                          // 1 = use the measured table instead
 int  resSetMax = RES_SET_MAX_DEFAULT;                       // resistance number (tenths) an app sends for 100%
 int  resRepMax = RES_REPORT_MAX_DEFAULT;                    // resistance number reported to apps at 100%
+int  gradeAdjust = 0;                                       // the owner's normal: added to the resistance for every road grade (% of the range). Only used while knobOnGrade is 1
 int  knobOnGrade = KNOB_ON_GRADE_DEFAULT;                   // 1 = a knob turn stays, on top of the road grade an app sends
 
 int softMinBound()  { return hardPotMin + allowLow; }   // lowest value a stored limit may have
@@ -1806,7 +1808,7 @@ uint8_t  ftmsLastResult = 0;
 uint32_t ftmsLastAtMs = 0;
 // While an app sends the road grade, a turn of the knob is kept as a difference to the app's resistance.
 bool     gradeActive = false;              // the connected app has sent a grade
-float    gradeLevelPct = 0;                // resistance for the last grade (% of the working range), without the knob
+float    gradeLevelPct = 0;                // resistance for the last grade (% of the working range), with gradeAdjust but without the knob
 float    knobOffsetPct = 0;                // what the knob adds to it (can be negative)
 bool     knobOffsetNews = false;           // it changed since the last grade: write it in the log
 
@@ -1851,7 +1853,7 @@ void gradeKnobTurned() {
 // A road grade from the app. Apps send one every second: only move the motor when the resistance really changes.
 void gradeApply(const char* what, float gradePct) {
   gradeActive = true;
-  gradeLevelPct = gradeToLevelPct(gradePct);
+  gradeLevelPct = gradeToLevelPct(gradePct) + (knobOnGrade ? gradeAdjust : 0);      // app decides: exactly its hills
   if (!knobOnGrade) { knobOffsetPct = 0; knobOffsetNews = false; }
   if (knobOffsetNews) BikeLog.printf("Knob: %+.0f%% on top of the app's grade from now on\n", knobOffsetPct);
   knobOffsetNews = false;
@@ -1860,6 +1862,21 @@ void gradeApply(const char* what, float gradePct) {
   setResistancePct(pct);
   if (knobOffsetPct != 0) BikeLog.printf("BLE: %s %.1f%% and knob %+.0f%% -> resistance %.0f%% (target %.0f)\n", what, gradePct, knobOffsetPct, pct, target);
   else                    BikeLog.printf("BLE: %s %.1f%% -> resistance %.0f%% (target %.0f)\n", what, gradePct, pct, target);
+}
+
+// "Make this my normal": move the knob difference into the saved adjustment. The resistance stays as it is.
+// Returns false if there is no difference to save.
+bool gradeMakeNormal() {
+  if (!gradeActive || !knobOnGrade) return false;
+  int now = constrain((int)lroundf(gradeAdjust + knobOffsetPct), GRADE_ADJUST_MIN, GRADE_ADJUST_MAX);
+  int moved = now - gradeAdjust;
+  if (moved == 0) return false;
+  gradeAdjust = now;
+  gradeLevelPct += moved;
+  knobOffsetPct -= moved;
+  if (fabsf(knobOffsetPct) < 1.0f) knobOffsetPct = 0;              // only rounding is left
+  knobOffsetNews = false;
+  return true;
 }
 
 // ---- Control Point write queue (BLE task -> loop) ----
@@ -2369,6 +2386,9 @@ SettingDef SETTINGS[] = {
   { "knobGrd", "Keep knob turns while an app sets the hills",
     "When an app sends the road grade, turning the knob makes the whole ride harder or easier, until you turn it back or the app disconnects. Set to 0 to let the app replace what you turned.",
     "1 = keep, 0 = app decides", 0, 1, &knobOnGrade, KNOB_ON_GRADE_DEFAULT, false, GROUP_APPS },
+  { "grdAdj", "My normal for app hills",
+    "Added to the resistance for every road grade an app sends. A flat road is 20 percent plus this. The button Make this my normal, shown above during a ride, fills it in from the knob. Not used when the app decides (the setting above is 0).",
+    "percent, 0 = standard", GRADE_ADJUST_MIN, GRADE_ADJUST_MAX, &gradeAdjust, 0, false, GROUP_APPS },
 };
 const int N_SETTINGS = sizeof(SETTINGS) / sizeof(SETTINGS[0]);
 
@@ -2672,6 +2692,11 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 <div>Sensor / target<b id="st_pos">-</b></div><div>Bluetooth<b id="st_ble">-</b></div>
 <div>Wi-Fi signal<b id="st_rssi">-</b></div><div>Running for<b id="st_up">-</b></div>
 </div>
+<div id="gradebox" hidden>
+<p>App ride: <b id="gradetext"></b></p>
+<button id="gradenormal" hidden>Make this my normal</button>
+<p class="help" id="gradehelp" hidden>Saves what you added with the knob for every app ride. The resistance does not change now.</p>
+</div>
 <p class="help" id="st_extra"></p>
 </div>
 <div class="box">
@@ -2754,6 +2779,7 @@ async function poll(){
     $('st_rssi').textContent=s.rssi+' dBm';
     $('st_up').textContent=fmtUp(s.up);
     $('st_extra').textContent='Free memory '+s.heap+' bytes. Address '+s.ip+'. Firmware '+s.fw+'.';
+    showGrade(s.grade);
     $('fault').hidden=!s.fault;
     if(s.fault)$('fault').textContent='The motor has been stopped because of a problem (see the log below). To clear it: '+s.faultHint+'.';
     $('pending').hidden=!s.pending;
@@ -2806,6 +2832,20 @@ async function save(){
   const body=new URLSearchParams();
   for(const s of schema)if(s.group!==1)body.append(s.key,$('f_'+s.key).value);
   await stage(body);
+}
+function showGrade(g){
+  const on=!!(g&&g.on);$('gradebox').hidden=!on;if(!on)return;
+  const total=Math.max(0,Math.min(100,g.app+g.knob));
+  $('gradetext').textContent=g.knob?('app '+g.app+' % '+(g.knob<0?'- ':'+ ')+'knob '+Math.abs(g.knob)+' % = '+total+' %'):('app '+total+' %');
+  $('gradenormal').hidden=$('gradehelp').hidden=!g.knob;
+}
+async function makeNormal(){
+  try{
+    const r=await getJson('/api/normal',{method:'POST'});
+    if(r.ok){const f=$('f_grdAdj');if(f)f.value=r.value;}
+    else{const x=$('result');x.hidden=false;x.className='box bad';x.textContent=r.message;}
+    poll();
+  }catch(e){$('conn').hidden=false;}
 }
 async function saveApps(){
   const body=new URLSearchParams();
@@ -2886,6 +2926,7 @@ async function pollLog(){
 $('save').addEventListener('click',save);
 $('recal').addEventListener('click',recal);
 $('saveApps').addEventListener('click',saveApps);
+$('gradenormal').addEventListener('click',makeNormal);
 $('cancel').addEventListener('click',async()=>{try{await getJson('/api/cancel',{method:'POST'});}catch(e){}poll();});
 $('logclear').addEventListener('click',()=>{$('log').textContent='';});
 $('restart').addEventListener('click',async()=>{
@@ -3373,6 +3414,10 @@ void handleState() {
            + ",\"ble\":" + String(ble)
            + ",\"fault\":" + (fault ? "true" : "false")
            + ",\"faultHint\":\"" + String(CLEAR_FAULT_HINT) + "\""
+#if ENABLE_BLE_FTMS
+           + ",\"grade\":{\"on\":" + (gradeActive && knobOnGrade ? "true" : "false") + ",\"app\":" + String((int)lroundf(gradeLevelPct))
+           + ",\"knob\":" + String((int)lroundf(knobOffsetPct)) + "}"
+#endif
            + ",\"rssi\":" + String(WiFi.RSSI())
            + ",\"up\":" + String((unsigned long)(now / 1000))
            + ",\"heap\":" + String((unsigned long)ESP.getFreeHeap())
@@ -3428,6 +3473,23 @@ void handleStage() {
 }
 
 // The "Apps and Bluetooth" settings: checked and saved at once (they do not affect safety, so no confirmation at the bike).
+#if ENABLE_BLE_FTMS
+// "Make this my normal": the knob difference of this app ride becomes part of every app ride
+void handleMakeNormal() {
+  setupTouch();
+  if (!gradeMakeNormal()) {
+    sendError("There is no knob difference to save right now. It needs an app that is sending the hills, and a turn of the knob.");
+    return;
+  }
+  pendingVals[SET_GRADE_ADJ] = gradeAdjust;            // a safety change waiting for its confirmation must not undo this
+  saveSettings();
+  lastResult = String("Saved: your normal for app hills is now ") + (gradeAdjust > 0 ? "+" : "") + String(gradeAdjust) + " percent. The resistance stays as it is.";
+  lastResultOk = true;
+  BikeLog.printf("Web: normal for app hills saved: %+d%%\n", gradeAdjust);
+  sendJson(200, String("{\"ok\":true,\"value\":") + String(gradeAdjust) + ",\"message\":\"" + jsonEscape(lastResult.c_str()) + "\"}");
+}
+#endif
+
 void handleSaveApps() {
   setupTouch();
   int v[N_SETTINGS];
@@ -3951,6 +4013,9 @@ void webServerStart() {
     addGuardedRoute("/api/state",   HTTP_GET,  handleState);
     addGuardedRoute("/api/stage",   HTTP_POST, handleStage);
     addGuardedRoute("/api/save",    HTTP_POST, handleSaveApps);
+#if ENABLE_BLE_FTMS
+    addGuardedRoute("/api/normal",  HTTP_POST, handleMakeNormal);
+#endif
     addGuardedRoute("/api/cancel",  HTTP_POST, handleCancel);
     addGuardedRoute("/api/exit",    HTTP_POST, handleExit);
     addGuardedRoute("/api/log",     HTTP_GET,  handleLog);

@@ -25,7 +25,8 @@
  *   Pot:   outer legs 3.3V / GND, wiper -> GPIO34 (ADC1 only)
  *   Encoder: CLK(A) -> GPIO18, DT(B) -> GPIO19, SW -> GPIO23, common -> GND
  *   Speed sensor (two wires, reed switch style): one wire -> GPIO 4, the other -> GND
- *     (internal pull-up; add a 4.7k-10k pull-up to 3.3V and a 10-100 nF capacitor across the wires if they are long)
+ *     (internal pull-up; add a 4.7k-10k pull-up to 3.3V if the wires are long. No capacitor across the wires: 100 nF gave
+ *     false high speeds on this bike, and the firmware already ignores extra pulses)
  *
  * Idle behaviour: with GPIO22 wired to EN the motor COASTS when stopped (EN low). If EN is tied
  * high instead, stopping means both inputs low = the motor is shorted (BRAKE).
@@ -51,7 +52,7 @@
  *   t1800    set an absolute target (pot counts, clamped to the calibrated range)
  *   limits   show the three layers of limits: preset hard limits, calibrated extents, working limits
  *   limitsreset   put the working limits back to the calibrated extents
- *   lag      show the learned start-up lags (full-speed mode); lagreset = clear them
+ *   lag      show the learned start-up lags (full-speed mode) and stop corrections (PWM mode); lagreset = clear them
  *
  *  FOR THE HOST SOFTWARE
  *   res N    set the resistance as a percentage of the working range (0 = lowest, 100 = highest).
@@ -385,7 +386,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r41";
+const char*    FIRMWARE_TAG          = "r42";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -595,7 +596,7 @@ int       lastIntended = 0;
 
 // PWM mode: learned stopping error. The position reads low while the motor is powered, and the motor runs on a little after
 // power-off, so a move ends beside the spot where it was cut. The error left at rest after each longer move is remembered per
-// direction, and the next move that way is cut earlier or later by that much. Kept in RAM: learned again after each restart.
+// direction, and the next move that way is cut earlier or later by that much. Saved in flash, and forgotten when the motor settings change.
 const float    STOP_CORR_MAX    = 120.0f;  // never correct by more than this (counts)
 const float    STOP_LEARN_FAST  = 0.7f;    // share of the remaining error added after each of the first moves...
 const float    STOP_LEARN_SLOW  = 0.25f;   // ...and after the later ones, so that one odd stop does not spoil the next
@@ -618,6 +619,13 @@ uint32_t  moveCutAt = 0;                   // when the motor was cut (0 = still 
 uint32_t  moveStillAt = 0;                 // when it was first seen standing still (0 = not yet)
 int       extraMoves = 0;
 float     holdErrAvg = 0;                  // averaged error while settled
+const uint32_t STOP_SAVE_MS     = 5000;    // save this long after the last move learned from
+const float    STOP_SAVE_CHANGE = 5.0f;    // but only a change of at least this much (spares the flash)
+float     savedStopCorr[2] = {0, 0};       // what the flash holds, same order
+int       savedStopLearned[2] = {0, 0};
+uint32_t  stopSettings = 0;                // fingerprint of the motor settings the corrections were learned with
+bool      stopDirty = false;               // something new was learned and is waiting to be saved
+uint32_t  stopDirtyAt = 0;
 uint32_t  winStart = 0;
 int       winStartPos = 0;
 
@@ -915,6 +923,61 @@ void loadLag() {
   savedLagUp = lagUp;
   savedLagDown = lagDown;
   BikeLog.printf("Loaded learned start-up lag: up %lu ms, down %lu ms\n", (unsigned long)lagUp, (unsigned long)lagDown);
+}
+
+// ---- learned stop corrections (PWM mode) are kept in flash too ----
+// Everything that changes how the motor stops: with other settings the learned corrections no longer apply.
+uint32_t motorFingerprint() {
+  const int v[] = { motorPowerPct, MIN_PWM_UP, MIN_PWM_DOWN, (int)(BRAKE_TAU_UP * 1000.0f + 0.5f), (int)(BRAKE_TAU_DOWN * 1000.0f + 0.5f), POLARITY };
+  uint32_t h = 2166136261UL;
+  for (int x : v) h = (h ^ (uint32_t)(x + 1000)) * 16777619UL;
+  return h;
+}
+
+void forgetStops() {
+  for (int i = 0; i < 2; i++) { stopCorr[i] = 0; stopLearned[i] = 0; stopLastErr[i] = 0; }
+  stopDirty = false;
+  stopSettings = motorFingerprint();
+}
+
+void saveStops() {
+  bool news = false;
+  for (int i = 0; i < 2; i++) if (stopLearned[i] != savedStopLearned[i] || fabsf(stopCorr[i] - savedStopCorr[i]) >= STOP_SAVE_CHANGE) news = true;
+  if (!news) return;
+  prefs.begin("motorcal", false);
+  prefs.putInt("stopDn", (int)lroundf(stopCorr[0]));
+  prefs.putInt("stopUp", (int)lroundf(stopCorr[1]));
+  prefs.putInt("stopNDn", stopLearned[0]);
+  prefs.putInt("stopNUp", stopLearned[1]);
+  prefs.putUInt("stopSet", stopSettings);
+  prefs.end();
+  for (int i = 0; i < 2; i++) { savedStopCorr[i] = stopCorr[i]; savedStopLearned[i] = stopLearned[i]; }
+  BikeLog.printf("Learned stop corrections saved (up %+.0f, down %+.0f).\n", stopCorr[1], stopCorr[0]);
+}
+
+void loadStops() {
+  forgetStops();
+  prefs.begin("motorcal", true);
+  const bool have = prefs.isKey("stopSet");
+  const bool same = have && prefs.getUInt("stopSet") == stopSettings;
+  if (same) {
+    stopCorr[0] = constrain((float)prefs.getInt("stopDn", 0), -STOP_CORR_MAX, STOP_CORR_MAX);
+    stopCorr[1] = constrain((float)prefs.getInt("stopUp", 0), -STOP_CORR_MAX, STOP_CORR_MAX);
+    stopLearned[0] = constrain(prefs.getInt("stopNDn", 0), 0, STOP_FAST_MOVES);
+    stopLearned[1] = constrain(prefs.getInt("stopNUp", 0), 0, STOP_FAST_MOVES);
+  }
+  prefs.end();
+  for (int i = 0; i < 2; i++) { savedStopCorr[i] = stopCorr[i]; savedStopLearned[i] = stopLearned[i]; }
+  if (same)      BikeLog.printf("Loaded learned stop corrections: up %+.0f, down %+.0f\n", stopCorr[1], stopCorr[0]);
+  else if (have) BikeLog.println("The motor settings have changed: the stop corrections are learned again.");
+}
+
+void resetStops() {
+  forgetStops();
+  prefs.begin("motorcal", false);
+  for (const char* k : { "stopDn", "stopUp", "stopNDn", "stopNUp", "stopSet" }) prefs.remove(k);
+  prefs.end();
+  for (int i = 0; i < 2; i++) { savedStopCorr[i] = 0; savedStopLearned[i] = 0; }
 }
 
 void resetLag() {
@@ -1570,6 +1633,10 @@ void pwmPickCorr(float err) {
 
 // A new target, perhaps in the middle of a move
 void pwmNewTarget(float pos, float err) {
+  if (stopSettings != motorFingerprint()) {
+    forgetStops();
+    BikeLog.println("The motor settings have changed: the stop corrections are learned again.");
+  }
   extraMoves = 0;
   if (!wasDriving && !coastLatch) moveOpen = false;                // at rest: the last move no longer has a target to be judged by
   if (!moveOpen) holdErrAvg = 0;
@@ -1605,6 +1672,8 @@ void pwmJudgeMove(uint32_t now, float pos, float err) {
     const float rate = (stopLearned[way] < STOP_FAST_MOVES || sameMiss) ? STOP_LEARN_FAST : STOP_LEARN_SLOW;
     stopLastErr[way] = err;
     if (stopLearned[way] < STOP_FAST_MOVES) stopLearned[way]++;
+    stopDirty = true;
+    stopDirtyAt = now;
     corr = constrain(moveCorr - err * rate, -STOP_CORR_MAX, STOP_CORR_MAX);
     BikeLog.printf("Move %s ended %+.0f from the target (stop correction now %+.0f).\n", pwmMoveDir > 0 ? "up" : "down", -err, corr);
   }
@@ -4217,6 +4286,7 @@ void setup() {
                 hardPotMin, hardPotMax, softMinBound(), softMaxBound());
 
   loadLag();                                    // learned start-up lags from the last session (if any)
+  loadStops();                                  // and the learned stop corrections
 
   if (loadCalibration()) {
     calibrated = true;
@@ -4282,10 +4352,13 @@ void handleCommand(String cmd) {
     BikeLog.printf("Start-up lag (learned): up %lu ms, down %lu ms (defaults %lu / %lu ms)\n",
                   (unsigned long)lagUp, (unsigned long)lagDown,
                   (unsigned long)LAG_UP_MS, (unsigned long)LAG_DOWN_MS);
+    BikeLog.printf("Stop corrections (learned, PWM mode): up %+.0f, down %+.0f\n", stopCorr[1], stopCorr[0]);
     return;
   }
   if (cmd == "lagreset") {
     resetLag();
+    resetStops();
+    BikeLog.println("Learned stop corrections cleared.");
     BikeLog.printf("Learned lag cleared: back to defaults (up %lu ms, down %lu ms).\n",
                   (unsigned long)lagUp, (unsigned long)lagDown);
     return;
@@ -4709,6 +4782,11 @@ void loop() {
     lagDirty = false;
     saveLag();
     BikeLog.printf("Learned start-up lag saved (up %lu ms, down %lu ms).\n", (unsigned long)lagUp, (unsigned long)lagDown);
+  }
+
+  if (stopDirty && holding && !moveOpen && !wasDriving && (now - stopDirtyAt) > STOP_SAVE_MS) {
+    stopDirty = false;
+    saveStops();
   }
 
   // ---- Telemetry: print while moving; once settled for 1 s, print one line and go quiet ----

@@ -386,7 +386,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r44";
+const char*    FIRMWARE_TAG          = "r45";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -2702,16 +2702,16 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 <div class="box">
 <h2>Safety limits</h2>
 <p class="help">These stop the resistance motor from moving too far and damaging the sensor. Only change them if you know the sensor's safe range.</p>
-<div id="fields"></div>
+<div id="fields">Loading the settings...</div>
 <p>Sensor reading right now: <b id="pot">...</b></p>
-<button id="save">Save changes</button>
+<button id="save" disabled>Save changes</button>
 <p class="help" id="confirmhelp">Changes to the safety limits must be confirmed at the bike.</p>
 </div>
 <div class="box">
 <h2>Apps and Bluetooth (for example QZ)</h2>
 <p class="help">What the bike tells phone apps over Bluetooth. These need no confirmation at the bike. Some of them (the advertised features and resistance range) are only picked up by an app when the bike next starts.</p>
-<div id="fields2"></div>
-<button id="saveApps">Save app settings</button>
+<div id="fields2">Loading the settings...</div>
+<button id="saveApps" disabled>Save app settings</button>
 </div>
 <div id="calrep" class="box" hidden></div>
 <div id="recalbox" class="box">
@@ -2744,7 +2744,8 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 <script>
 const $=id=>document.getElementById(id);
 let schema=[],lastShown='',lastPot=null;
-async function getJson(url,opts){const r=await fetch(url,opts);return r.json();}
+const limit=()=>window.AbortSignal&&AbortSignal.timeout?AbortSignal.timeout(15000):undefined;
+async function getJson(url,opts){const r=await fetch(url,opts||{signal:limit()});return r.json();}
 function buildFields(){
   $('fields').textContent='';$('fields2').textContent='';
   for(const s of schema){
@@ -2763,7 +2764,7 @@ function buildFields(){
     d.appendChild(l);d.appendChild(h);d.appendChild(row);(s.group===1?$('fields2'):$('fields')).appendChild(d);
   }
 }
-async function loadSchema(){schema=await getJson('/api/schema');buildFields();}
+async function loadSchema(){const l=await getJson('/api/schema');if(l.length){schema=l;buildFields();}}
 function fmtUp(sec){const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60);return h>0?(h+' h '+m+' min'):(m>0?(m+' min '+(sec%60)+' s'):(sec+' s'));}
 async function poll(){
   try{
@@ -2797,7 +2798,7 @@ async function poll(){
     }
     if(s.how==='knob'){$('confirmhelp').textContent='Changes to the safety limits must be confirmed by turning the knob on the bike.';$('recalhelp').textContent='This also has to be confirmed by turning the knob on the bike.';}
     else{$('confirmhelp').textContent='Changes to the safety limits must be confirmed by pressing the button on the bike.';$('recalhelp').textContent='This also has to be confirmed by pressing the button on the bike.';}
-    $('save').disabled=s.pending;$('recal').disabled=s.pending;
+    $('save').disabled=s.pending||!schema.length;$('saveApps').disabled=!schema.length;$('recal').disabled=s.pending;
     showOpts(s.opt);$('o_save').hidden=s.wiz.on;$('o_save').disabled=s.pending;
     const w=s.wiz;
     $('wizintro').hidden=w.on;$('wizsteps').hidden=!w.on;
@@ -2908,7 +2909,7 @@ let logNext=0,logBusy=false;const dec=new TextDecoder();
 async function pollLog(){
   if(logBusy)return;logBusy=true;
   try{
-    const r=await fetch('/api/log?from='+logNext,{cache:'no-store'});
+    const r=await fetch('/api/log?from='+logNext,{cache:'no-store',signal:limit()});
     const next=parseInt(r.headers.get('X-Next')||'0',10);
     const gap=r.headers.get('X-Gap')==='1';
     const buf=await r.arrayBuffer();
@@ -2949,7 +2950,15 @@ $('cmd').addEventListener('keydown',function(e){
   if(e.key==='ArrowUp'&&cmdHist.length){cmdAt=Math.max(0,cmdAt-1);$('cmd').value=cmdHist[cmdAt]||'';e.preventDefault();}
   else if(e.key==='ArrowDown'&&cmdHist.length){cmdAt=Math.min(cmdHist.length,cmdAt+1);$('cmd').value=cmdHist[cmdAt]||'';e.preventDefault();}
 });
-loadSchema();poll();pollLog();setInterval(poll,1000);setInterval(pollLog,1500);
+// One request at a time: the bike has little memory and answers one browser after the other. Nothing is asked while the page is hidden.
+async function refresh(){
+  if(!document.hidden){
+    if(!schema.length)try{await loadSchema();}catch(e){}
+    await poll();await pollLog();
+  }
+  setTimeout(refresh,1000);
+}
+refresh();
 </script></body></html>
 )rawliteral";
 
@@ -3073,6 +3082,38 @@ String confirmInstruction() {
          + (confirmDir > 0 ? "right (clockwise)" : "left (counter-clockwise)") + " to confirm.";
 }
 
+// One fixed buffer for the bigger answers (settings list, live values, log). With Wi-Fi and Bluetooth both running there
+// are only about 14 kB free, in small blocks: a String that has to grow then silently loses text, and the page got half an
+// answer. The handlers run one at a time, so they can share it.
+char webBuf[2049];
+struct WebText {                                       // collects text in webBuf
+  enum Mode { FILL, COUNT, SEND } mode;                // FILL: keep it (up to 2048), COUNT: only the length, SEND: send whenever the buffer is full
+  size_t used = 0, total = 0;
+  explicit WebText(Mode m) : mode(m) {}
+  void add(char c) {
+    total++;
+    if (mode == COUNT) return;
+    if (used == sizeof(webBuf) - 1) { if (mode == FILL) return; flush(); }
+    webBuf[used++] = c;
+  }
+  void flush() { if (used) webServer.sendContent(webBuf, used); used = 0; }
+  WebText& operator<<(const char* s) { while (*s) add(*s++); return *this; }
+  WebText& operator<<(const String& s) { return *this << s.c_str(); }
+  WebText& esc(const char* s) {                        // the same rules as jsonEscape()
+    for (; *s; s++) {
+      if (*s == '"' || *s == '\\') { add('\\'); add(*s); }
+      else if (*s == '\n') { add('\\'); add('n'); }
+      else add((uint8_t)*s < 0x20 ? ' ' : *s);
+    }
+    return *this;
+  }
+};
+// Send the first n bytes of webBuf as a complete answer
+void sendWebBuf(const char* type, size_t n) {
+  webServer.setContentLength(n);
+  webServer.send(200, type, "");
+  if (n) webServer.sendContent(webBuf, n);
+}
 void sendJson(int code, const String& body) { webServer.send(code, "application/json", body); }
 void sendError(const String& message) {
   sendJson(400, String("{\"ok\":false,\"message\":\"") + jsonEscape(message.c_str()) + "\"}");
@@ -3340,24 +3381,35 @@ void sendPageInPieces(const char* page) {
 
 void handleBikeRoot() {
   setupTouch();
-  BikeLog.printf("Web: the page was opened by %s (free memory %lu bytes)\n",
-                webServer.client().remoteIP().toString().c_str(), (unsigned long)ESP.getFreeHeap());
+  BikeLog.printf("Web: the page was opened by %s (free memory %lu bytes, largest block %lu)\n",
+                webServer.client().remoteIP().toString().c_str(), (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
   sendPageInPieces(BIKE_PAGE);
 }
 
 void handleSchema() {
   setupTouch();
-  String j = "[";
-  for (int i = 0; i < N_SETTINGS; i++) {
-    if (i) j += ",";
-    j += String("{\"key\":\"") + jsonEscape(SETTINGS[i].key) + "\",\"label\":\"" + jsonEscape(SETTINGS[i].label)
-       + "\",\"help\":\"" + jsonEscape(SETTINGS[i].help) + "\",\"unit\":\"" + jsonEscape(SETTINGS[i].unit)
-       + "\",\"min\":" + String(SETTINGS[i].minV) + ",\"max\":" + String(SETTINGS[i].maxV)
-       + ",\"value\":" + String(*SETTINGS[i].value) + ",\"default\":" + String(SETTINGS[i].defaultV)
-       + ",\"group\":" + String((int)SETTINGS[i].group) + "}";
+  size_t length = 0;
+  for (int pass = 0; pass < 2; pass++) {               // first count the length, then send
+    WebText j(pass == 0 ? WebText::COUNT : WebText::SEND);
+    if (pass == 1) {
+      webServer.setContentLength(length);
+      webServer.send(200, "application/json", "");
+    }
+    j << "[";
+    for (int i = 0; i < N_SETTINGS; i++) {
+      const SettingDef& s = SETTINGS[i];
+      if (i) j << ",";
+      (j << "{\"key\":\"").esc(s.key) << "\",\"label\":\"";
+      j.esc(s.label) << "\",\"help\":\"";
+      j.esc(s.help) << "\",\"unit\":\"";
+      j.esc(s.unit) << "\",\"min\":" << String(s.minV) << ",\"max\":" << String(s.maxV)
+        << ",\"value\":" << String(*s.value) << ",\"default\":" << String(s.defaultV)
+        << ",\"group\":" << String((int)s.group) << "}";
+    }
+    j << "]";
+    length = j.total;
+    if (pass == 1) j.flush();
   }
-  j += "]";
-  sendJson(200, j);
 }
 
 void expirePendingIfDue() {
@@ -3385,45 +3437,46 @@ void handleState() {
   ble = bleConnected ? 1 : 0;
   if (bleReportPower) power = estimatePowerW(cadence, level < 0 ? 0 : level);
 #endif
-  String j = String("{\"pot\":") + String(pot)
-           + ",\"pending\":" + (pendingActive ? "true" : "false")
-           + ",\"secs\":" + String(secs)
-           + ",\"kind\":\"" + (pendingKind == PEND_RECAL ? "recal" : pendingKind == PEND_SETUP ? "setup" : pendingKind == PEND_RESET ? "reset" : pendingKind == PEND_OPTS ? "opts" : "limits") + "\""
-           + ",\"wiz\":{\"on\":" + (wizardActive ? "true" : "false") + ",\"light\":" + String(wizLight) + ",\"heavy\":" + String(wizHeavy)
-           + ",\"knob\":" + String(wizKnob) + ",\"pulses\":" + String(wizPulses) + ",\"counting\":" + (wizPulseBase >= 0 ? "true" : "false")
-           + ",\"dist\":" + String(distPerTurnCm) + "}"
-           + ",\"how\":\"" + (!bikeSetUp ? "either" : knobHasButton ? "button" : "knob") + "\""
-           + ",\"opt\":{\"ctrl\":" + String(controlMode) + ",\"pwr\":" + String(motorPowerPct) + ",\"minUp\":" + String(MIN_PWM_UP) + ",\"minDn\":" + String(MIN_PWM_DOWN)
-           + ",\"tauUp\":" + String((int)(BRAKE_TAU_UP * 1000.0f + 0.5f)) + ",\"tauDn\":" + String((int)(BRAKE_TAU_DOWN * 1000.0f + 0.5f))
-           + ",\"btn\":" + String(knobHasButton ? 1 : 0) + ",\"seen\":" + (buttonSeen ? "true" : "false")
-           + ",\"webPw\":" + (webPassword.length() ? "true" : "false") + ",\"apDef\":" + (apPassword == SETUP_AP_PASSWORD ? "true" : "false") + "}"
-           + ",\"dir\":\"" + (confirmDir > 0 ? "right (clockwise)" : "left (counter-clockwise)") + "\""
-           + ",\"clicks\":" + String(confirmClicks)
-           + ",\"got\":" + String(pendingProgress())
-           + ",\"result\":\"" + jsonEscape(lastResult.c_str()) + "\""
-           + ",\"ok\":" + (lastResultOk ? "true" : "false")
-           + ",\"calReport\":\"" + jsonEscape(calReportText.c_str()) + "\""
-           + ",\"calOk\":" + (calReportOk ? "true" : "false")
-           + ",\"calibrated\":" + (calibrated ? "true" : "false")
-           + ",\"cal\":[" + String(calMin) + "," + String(calMax) + "]"
-           + ",\"kmh\":" + String(speedMs * 3.6f, 1)
-           + ",\"cad\":" + String(cadence, 0)
-           + ",\"level\":" + String(level, 0)
-           + ",\"target\":" + String(target, 0)
-           + ",\"pwr\":" + String(power)
-           + ",\"ble\":" + String(ble)
-           + ",\"fault\":" + (fault ? "true" : "false")
-           + ",\"faultHint\":\"" + String(CLEAR_FAULT_HINT) + "\""
+  WebText j(WebText::FILL);
+  j << "{\"pot\":" << String(pot)
+    << ",\"pending\":" << (pendingActive ? "true" : "false")
+    << ",\"secs\":" << String(secs)
+    << ",\"kind\":\"" << (pendingKind == PEND_RECAL ? "recal" : pendingKind == PEND_SETUP ? "setup" : pendingKind == PEND_RESET ? "reset" : pendingKind == PEND_OPTS ? "opts" : "limits") << "\""
+    << ",\"wiz\":{\"on\":" << (wizardActive ? "true" : "false") << ",\"light\":" << String(wizLight) << ",\"heavy\":" << String(wizHeavy)
+    << ",\"knob\":" << String(wizKnob) << ",\"pulses\":" << String(wizPulses) << ",\"counting\":" << (wizPulseBase >= 0 ? "true" : "false")
+    << ",\"dist\":" << String(distPerTurnCm) << "}"
+    << ",\"how\":\"" << (!bikeSetUp ? "either" : knobHasButton ? "button" : "knob") << "\""
+    << ",\"opt\":{\"ctrl\":" << String(controlMode) << ",\"pwr\":" << String(motorPowerPct) << ",\"minUp\":" << String(MIN_PWM_UP) << ",\"minDn\":" << String(MIN_PWM_DOWN)
+    << ",\"tauUp\":" << String((int)(BRAKE_TAU_UP * 1000.0f + 0.5f)) << ",\"tauDn\":" << String((int)(BRAKE_TAU_DOWN * 1000.0f + 0.5f))
+    << ",\"btn\":" << String(knobHasButton ? 1 : 0) << ",\"seen\":" << (buttonSeen ? "true" : "false")
+    << ",\"webPw\":" << (webPassword.length() ? "true" : "false") << ",\"apDef\":" << (apPassword == SETUP_AP_PASSWORD ? "true" : "false") << "}"
+    << ",\"dir\":\"" << (confirmDir > 0 ? "right (clockwise)" : "left (counter-clockwise)") << "\""
+    << ",\"clicks\":" << String(confirmClicks)
+    << ",\"got\":" << String(pendingProgress())
+    << ",\"result\":\"" << jsonEscape(lastResult.c_str()) << "\""
+    << ",\"ok\":" << (lastResultOk ? "true" : "false")
+    << ",\"calReport\":\"" << jsonEscape(calReportText.c_str()) << "\""
+    << ",\"calOk\":" << (calReportOk ? "true" : "false")
+    << ",\"calibrated\":" << (calibrated ? "true" : "false")
+    << ",\"cal\":[" << String(calMin) << "," << String(calMax) << "]"
+    << ",\"kmh\":" << String(speedMs * 3.6f, 1)
+    << ",\"cad\":" << String(cadence, 0)
+    << ",\"level\":" << String(level, 0)
+    << ",\"target\":" << String(target, 0)
+    << ",\"pwr\":" << String(power)
+    << ",\"ble\":" << String(ble)
+    << ",\"fault\":" << (fault ? "true" : "false")
+    << ",\"faultHint\":\"" << String(CLEAR_FAULT_HINT) << "\""
 #if ENABLE_BLE_FTMS
-           + ",\"grade\":{\"on\":" + (gradeActive && knobOnGrade ? "true" : "false") + ",\"app\":" + String((int)lroundf(gradeLevelPct))
-           + ",\"knob\":" + String((int)lroundf(knobOffsetPct)) + "}"
+    << ",\"grade\":{\"on\":" << (gradeActive && knobOnGrade ? "true" : "false") << ",\"app\":" << String((int)lroundf(gradeLevelPct))
+    << ",\"knob\":" << String((int)lroundf(knobOffsetPct)) << "}"
 #endif
-           + ",\"rssi\":" + String(WiFi.RSSI())
-           + ",\"up\":" + String((unsigned long)(now / 1000))
-           + ",\"heap\":" + String((unsigned long)ESP.getFreeHeap())
-           + ",\"ip\":\"" + WiFi.localIP().toString() + "\""
-           + ",\"fw\":\"" + FIRMWARE_TAG + "\"}";
-  sendJson(200, j);
+    << ",\"rssi\":" << String(WiFi.RSSI())
+    << ",\"up\":" << String((unsigned long)(now / 1000))
+    << ",\"heap\":" << String((unsigned long)ESP.getFreeHeap())
+    << ",\"ip\":\"" << WiFi.localIP().toString() << "\""
+    << ",\"fw\":\"" << FIRMWARE_TAG << "\"}";
+  sendWebBuf("application/json", j.used);
 }
 
 // The page sends the new values; they are checked and then WAIT for the button on the bike.
@@ -3886,23 +3939,20 @@ void handleWizard() {
 
 void handleLog() {
   setupTouch();
-  static char buf[2049];
   uint32_t from = (uint32_t)strtoul(webServer.arg("from").c_str(), nullptr, 10);
   uint32_t next = 0;
   bool gap = false;
-  size_t n = BikeLog.copyFrom(from, buf, 2048, &next, &gap);
-  buf[n] = 0;
+  size_t n = BikeLog.copyFrom(from, webBuf, 2048, &next, &gap);
   webServer.sendHeader("X-Next", String((unsigned long)next));
   webServer.sendHeader("X-More", next < BikeLog.total() ? "1" : "0");
   webServer.sendHeader("X-Gap", gap ? "1" : "0");
   webServer.sendHeader("Cache-Control", "no-store");
-  webServer.send(200, "text/plain; charset=utf-8", buf);
+  sendWebBuf("text/plain; charset=utf-8", n);
 }
 
 // The whole log as a text file
 void handleLogFile() {
   setupTouch();
-  static char buf[1025];
   uint32_t total = BikeLog.total();
   uint32_t from = total > (uint32_t)LOG_RING_BYTES ? total - LOG_RING_BYTES : 0;
   webServer.sendHeader("Content-Disposition", "attachment; filename=bike-log.txt");
@@ -3911,9 +3961,9 @@ void handleLogFile() {
   while (true) {
     uint32_t next = 0;
     bool gap = false;
-    size_t n = BikeLog.copyFrom(from, buf, 1024, &next, &gap);
+    size_t n = BikeLog.copyFrom(from, webBuf, 2048, &next, &gap);
     if (n == 0) break;
-    webServer.sendContent(buf, n);
+    webServer.sendContent(webBuf, n);
     from = next;
   }
   webServer.sendContent("");                           // end of the chunked reply

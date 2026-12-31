@@ -37,3 +37,5 @@ A summary written from the working conversation, not a transcript. Order is appr
     top of the grade, as an option on the web page (on by default).
 16. **"Make this my normal" (r44).** The web page shows what the app and the knob each add during an app ride, and can save
     the knob part for every later ride.
+17. **Settings missing on the web page (r45).** With little free memory the settings list was cut off. The big answers now
+    come from a fixed buffer, and the page makes one request at a time.

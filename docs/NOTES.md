@@ -96,13 +96,23 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   also while the motor moved. The motor still settles badly on downward moves (open item 7).
 - r42 with an app sending road grades, 31 December 2026: 86-94 rpm without drop-outs, all logged requests answered with
   success, resistance followed the grade (small upward steps ended up to 45 counts too high). Each knob turn was undone by
-  the app's next grade; r43 keeps it as a difference on top of the grade (web page option, on by default). The r43 option
-  passes the simulation (`tests/knobgrade.inc`) and is NOT YET TRIED on the bike.
+  the app's next grade; r43 keeps it as a difference on top of the grade (web page option, on by default). The option
+  passes the simulation (`tests/knobgrade.inc`) and worked on the bike in the r45 ride below.
 - r44 shows the app and knob parts on the web page and can save the knob part as the owner's normal (`grdAdj`, added to every
-  grade, only while the knob option is on). Passes the simulation and a check of the page with made-up data; NOT YET TRIED on the bike.
-- r44 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
+  grade, only while the knob option is on). Passes the simulation and a check of the page with made-up data; for the bike see the r45 ride below.
+- r44 on the bike, 31 December 2026, app connected and several browsers open: the web page showed no settings. About 14 kB was
+  free; the settings list was built in one growing String, which silently lost its end (1899 of about 4200 bytes arrived).
+  r45 sends the list, the live values and the log from one fixed buffer (`webBuf`), and the page asks one thing at a time,
+  retries, and rests while hidden. Web requests also timed out for 9 s and more; r45 is better on the bike, but checked only
+  with the app disconnected and one page open: 4 of 4 settings lists complete, answers in 0.02-0.2 s, 24.5 kB free, largest
+  block 13.3 kB. NOT YET CHECKED with the app connected or several browsers open.
+- App ride on r45, 31 December 2026 (log from 785 to 1475 m): up to 96 rpm, all 89 logged app requests answered with success, no
+  faults. The knob part (+20, then +15, +17, +22 %) stayed on top of the grade through several hills. "Make this my normal" does not
+  appear in that log: NOT YET TRIED.
+- Do not build long answers in a String: use `WebText`.
+- r45 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
   `tests/stops.inc` and `tests/stopsave.inc` run in PWM mode, as on the bike; r39 fails the first in the
-  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r44 share three failures in `boot`,
+  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r45 share three failures in `boot`,
   `web` and `opts`, not studied; they look like checks written for full-speed mode.
 - Not compiled for ESP32-C3 (and the board does not fit it).
 

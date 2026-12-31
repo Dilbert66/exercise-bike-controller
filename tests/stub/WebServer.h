@@ -25,7 +25,8 @@ class WebServer {
   String uri() { return String(curUri); }
   SimClient client() { return SimClient(); }
   void sendHeader(const String& n, const String& v, bool = false) { lastHeaders[n.s] = v.s; }
-  void setContentLength(size_t n) { chunked = (n == CONTENT_LENGTH_UNKNOWN); }
+  size_t declaredLength = 0;
+  void setContentLength(size_t n) { declaredLength = n; chunked = (n == CONTENT_LENGTH_UNKNOWN); }
   void send(int code, const char* type, const String& body) { lastCode = code; lastType = type; lastBody = body.s; }
   void sendContent(const String& c) { lastBody += c.s; }
   void sendContent(const char* c, size_t n) { lastBody.append(c, n); }

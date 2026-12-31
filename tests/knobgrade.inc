@@ -24,6 +24,12 @@ static void scenarioRun() {
   double before = target; turnKnob(4); run(1); check(target > before, "without an app the knob works as always");
   BLEDevice::server->cb->onConnect(BLEDevice::server); run(0.1); app({0x00}); ride(0, 3); check(at(20), "a new connection starts without a difference");
   knobOnGrade = 0; turnKnob(12); run(0.5); check(!at(20, 3), "option off: the knob still works (the line above is expected)"); ride(0, 3); check(at(20), "...and the next grade replaces it");
+  // the bigger answers are complete, and as long as announced
+  { std::string a = http("GET", "/api/schema"); int keys = 0; for (int i = 0; i < N_SETTINGS; i++) if (contains(a, (std::string("{\"key\":\"") + SETTINGS[i].key + "\"").c_str()) && contains(a, SETTINGS[i].help)) keys++;
+    check(keys == N_SETTINGS && a.front() == '[' && a.back() == ']' && webServer.declaredLength == a.size() && a.size() > 4096, "settings list complete: " + std::to_string(a.size()) + " bytes");
+    calReportText = std::string(300, 'x').c_str(); lastResult = std::string(300, 'y').c_str(); a = http("GET", "/api/state");
+    check(a.back() == '}' && webServer.declaredLength == a.size() && a.size() < 2048, "live values fit with long messages: " + std::to_string(a.size()) + " bytes"); std::ofstream("state.json") << a; std::ofstream("schema.json") << http("GET", "/api/schema"); calReportText = ""; lastResult = "";
+    a = http("GET", "/api/log", {{"from", "0"}}); check(a.size() > 100 && webServer.declaredLength == a.size(), "log piece complete"); }
   // "Make this my normal"
   knobOnGrade = 1; ride(0, 3); std::string r = http("POST", "/api/normal"); check(webServer.lastCode == 400 && gradeAdjust == 0, "nothing to save without a knob difference");
   turnKnob(2); run(0.5); ride(0, 2); double level = potToLevel(target); int k = (int)lround(knobOffsetPct);

@@ -332,6 +332,7 @@ const int   DEADBAND = 50;          // pot counts: inside this we are "at target
                                     //   motor can make plus the ~30-40 count reading shift when it starts/stops
 const uint32_t HOLD_EXIT_CONFIRM_MS = 400;   // a settled bike moves again only if the error lasts this long (ignores brief reading dips)
 uint32_t holdExitSince = 0;
+const float HOLD_AVG_WEIGHT = 0.05f;  // weight of each new reading (every 10 ms) in the average that decides whether a settled bike moves again
 const int   DEADBAND_START = 80;    // once holding, only start a new move if the error exceeds this (prevents chatter)
 const int   HARD_MARGIN = 25;       // never drive outward past the calibrated limits by more than this
 const uint32_t LOOP_MS = 10;
@@ -384,7 +385,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r39";
+const char*    FIRMWARE_TAG          = "r41";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -591,6 +592,32 @@ uint32_t  coastSince = 0;
 uint32_t  driveStartAt = 0;
 bool      wasDriving = false;
 int       lastIntended = 0;
+
+// PWM mode: learned stopping error. The position reads low while the motor is powered, and the motor runs on a little after
+// power-off, so a move ends beside the spot where it was cut. The error left at rest after each longer move is remembered per
+// direction, and the next move that way is cut earlier or later by that much. Kept in RAM: learned again after each restart.
+const float    STOP_CORR_MAX    = 120.0f;  // never correct by more than this (counts)
+const float    STOP_LEARN_FAST  = 0.7f;    // share of the remaining error added after each of the first moves...
+const float    STOP_LEARN_SLOW  = 0.25f;   // ...and after the later ones, so that one odd stop does not spoil the next
+const int      STOP_FAST_MOVES  = 2;       // number of first moves, per direction
+const float    STOP_SAME_MISS   = 20.0f;   // two moves in a row missing the same way by more than this: something changed (battery,
+                                           //   motor power), so learn fast again
+const int      STOP_LEARN_MOVE  = 150;     // only learn from moves at least this long (short ones never reach full speed)
+const uint32_t STOP_CHECK_MS    = 300;     // the reading is true again this long after the motor stopped...
+const uint32_t STOP_STILL_MS    = 200;     // ...and a move is judged once it has also stood still this long
+const uint32_t STOP_CHECK_MAX_MS = 1500;   // ...but no later than this
+const int      STOP_EXTRA_MOVES = 1;       // extra corrections allowed for one target if a move ends outside DEADBAND
+float     stopCorr[2] = {0, 0};            // [0] = moving down, [1] = up. Positive: the bike came to rest too high
+int       stopLearned[2] = {0, 0};         // moves learned from so far, same order
+float     stopLastErr[2] = {0, 0};         // where the last such move ended, same order
+float     moveCorr = 0;                    // the correction in use for this move
+bool      moveOpen = false;                // a move has started and its result has not been judged yet
+int       pwmMoveDir = 0;
+float     moveFromPos = 0;                 // position at rest before the move
+uint32_t  moveCutAt = 0;                   // when the motor was cut (0 = still moving)
+uint32_t  moveStillAt = 0;                 // when it was first seen standing still (0 = not yet)
+int       extraMoves = 0;
+float     holdErrAvg = 0;                  // averaged error while settled
 uint32_t  winStart = 0;
 int       winStartPos = 0;
 
@@ -731,6 +758,10 @@ void controlReset() {
   coastLatch = false;
   wasDriving = false;
   lastIntended = 0;
+  moveOpen = false;
+  moveCutAt = 0;
+  extraMoves = 0;
+  holdErrAvg = 0;
 }
 
 void stopMotor() {
@@ -1529,6 +1560,56 @@ void controlStepPwm(uint32_t now, int posI, float err, bool inHold, float dt) {
       ((posI - winStartPos) * intended) < -WRONG_WAY_COUNTS) {
     setFault("motor moving the wrong way - run the setup wizard again");
   }
+}
+
+// The learned correction for a move that still has 'err' to go. A short move is never changed by more than half its length.
+void pwmPickCorr(float err) {
+  float half = fabsf(err) / 2;
+  moveCorr = constrain(stopCorr[err > 0 ? 1 : 0], -half, half);
+}
+
+// A new target, perhaps in the middle of a move
+void pwmNewTarget(float pos, float err) {
+  extraMoves = 0;
+  if (!wasDriving && !coastLatch) moveOpen = false;                // at rest: the last move no longer has a target to be judged by
+  if (!moveOpen) holdErrAvg = 0;
+  if (err * pwmMoveDir < 0) moveFromPos = pos;                     // turning round
+  pwmPickCorr(err);
+}
+
+// The error to steer by. At rest the reading is true. While the motor is powered, aim beside the target by the learned amount.
+float pwmSteerError(float pos, float err) {
+  if (!wasDriving) {
+    if (!coastLatch && !moveOpen) pwmPickCorr(err);                // the next move, if any, starts from here
+    return err;
+  }
+  return constrain(target - moveCorr, (float)(potMin - 2 * HARD_MARGIN), (float)(potMax + 2 * HARD_MARGIN)) - pos;
+}
+
+// Called every pass after the motor was driven: when a move has come to rest, learn from where it ended.
+void pwmJudgeMove(uint32_t now, float pos, float err) {
+  if (wasDriving) { moveOpen = true; moveCutAt = 0; pwmMoveDir = lastIntended; return; }
+  if (!moveOpen) { moveFromPos = pos; return; }
+  if (coastLatch) return;
+  if (moveCutAt == 0) { moveCutAt = now; moveStillAt = 0; }
+  if (now - moveCutAt < STOP_CHECK_MS) return;
+  if (fabsf(velocity) >= STOP_SPEED) moveStillAt = 0;
+  else if (moveStillAt == 0) moveStillAt = now;
+  if ((moveStillAt == 0 || now - moveStillAt < STOP_STILL_MS) && now - moveCutAt < STOP_CHECK_MAX_MS) return;
+  moveOpen = false;
+  const int way = pwmMoveDir > 0 ? 1 : 0;
+  float &corr = stopCorr[way];
+  bool nearEnd = target - moveCorr < potMin || target - moveCorr > potMax;      // the aim may have been cut short by the limits
+  if (!nearEnd && (pos - moveFromPos) * pwmMoveDir >= STOP_LEARN_MOVE) {
+    const bool sameMiss = err * stopLastErr[way] > 0 && fabsf(err) > STOP_SAME_MISS && fabsf(stopLastErr[way]) > STOP_SAME_MISS;
+    const float rate = (stopLearned[way] < STOP_FAST_MOVES || sameMiss) ? STOP_LEARN_FAST : STOP_LEARN_SLOW;
+    stopLastErr[way] = err;
+    if (stopLearned[way] < STOP_FAST_MOVES) stopLearned[way]++;
+    corr = constrain(moveCorr - err * rate, -STOP_CORR_MAX, STOP_CORR_MAX);
+    BikeLog.printf("Move %s ended %+.0f from the target (stop correction now %+.0f).\n", pwmMoveDir > 0 ? "up" : "down", -err, corr);
+  }
+  if (fabsf(err) > DEADBAND && extraMoves < STOP_EXTRA_MOVES) { extraMoves++; holding = false; }
+  moveFromPos = pos;
 }
 
 void controlStep(uint32_t now, int posI, float err, bool inHold, float dt) {
@@ -4589,6 +4670,11 @@ void loop() {
   if (fault) { drive(0); controlReset(); return; }
 
   float err = target - pos;
+  if (controlMode == CONTROL_PWM) {
+    if (target != lastTarget) pwmNewTarget(pos, err);
+    pwmJudgeMove(now, pos, err);
+    err = pwmSteerError(pos, err);
+  }
 
   // Hysteresis: once settled inside DEADBAND, stay put until the error exceeds DEADBAND_START.
   // A new target (encoder click etc.) always restarts from the plain DEADBAND.
@@ -4598,9 +4684,12 @@ void loop() {
   // for HOLD_EXIT_CONFIRM_MS. The Wi-Fi radio makes the reading dip for a moment every time the web page asks the bike for
   // something; without this wait, each dip made the motor start a move (and then overshoot back). Only a return to the
   // target cancels the wait: a noisy reading that hovers around DEADBAND_START must not postpone the move for ever.
+  // The error is averaged first, so single noisy readings beyond DEADBAND_START do not start the wait.
+  if (!holding) holdErrAvg = 0;
+  else holdErrAvg += HOLD_AVG_WEIGHT * (err - holdErrAvg);
   if (!holding || inHold) holdExitSince = 0;
   else {
-    if (holdExitSince == 0 && fabsf(err) > DEADBAND_START) holdExitSince = now;
+    if (holdExitSince == 0 && fabsf(holdErrAvg) > DEADBAND_START) holdExitSince = now;
     inHold = (holdExitSince == 0) || (now - holdExitSince) < HOLD_EXIT_CONFIRM_MS;
   }
   // full speed: the reading jumps when the motor starts/stops, so don't call that "settled"

@@ -27,6 +27,9 @@ static std::string flashGet(const char* key) { auto it = g_flash.find(std::strin
 
 // ---- the mechanism: pot position follows the motor ----
 static int driveShift = 0;            // reading error while the motor drives downward
+static int driveShiftUp = 0;          // ...and while it drives upward
+static double plantSpeed = 450;       // full-power speed of the motor with momentum (counts/s)
+static double plantCoast = 0.09;      // how slowly it runs down after power-off (s)
 static int spikeOff = 0;
 static bool inertial = false; static double plantV = 0, driveAge = 0;
 static double plantMin = 120; static bool motorDead = false;
@@ -46,15 +49,15 @@ static void plant(uint32_t ms) {
     bool braking = en && a && b;
     int dd = std::max(g_duty[PIN_ENABLE], std::max(g_duty[PIN_MOTOR_A], g_duty[PIN_MOTOR_B])); double duty = dd > 0 ? dd / 255.0 : 1.0;
     if (dir) driveAge += ms; else driveAge = 0;
-    double want = (dir && (driveAge > 80 || fabs(plantV) > 40)) ? dir * 450.0 * duty : 0.0;
-    double tau = braking ? 0.035 : (dir ? 0.10 : 0.09);
+    double want = (dir && (driveAge > 80 || fabs(plantV) > 40)) ? dir * plantSpeed * duty : 0.0;
+    double tau = braking ? 0.035 : (dir ? 0.10 : plantCoast);
     plantV += (want - plantV) * (1 - exp(-(ms / 1000.0) / tau));
     potPos += plantV * ms / 1000.0;
   }
   if (dir != curDir) { curDir = dir; drivenMs = 0; }
   if (dir && !inertial) { drivenMs += ms; if (drivenMs > 300) if (!motorDead) potPos += dir * (dir > 0 ? speedUp : speedDown) * ms / 1000.0; }
   if (potPos < plantMin) potPos = plantMin; if (potPos > 4000) potPos = 4000;
-  g_pot = (int)potPos + spikeOff + (dir < 0 ? driveShift : 0);
+  g_pot = (int)potPos + spikeOff + (dir < 0 ? driveShift : dir > 0 ? driveShiftUp : 0);
 }
 static void run(double seconds) { uint32_t end = g_us + (uint32_t)(seconds * 1e6); while ((int32_t)(g_us - end) < 0) { g_us += 2000; plant(2); loop(); } }
 static void click(int heldMs = 120) { g_in[PIN_ENC_SW] = 0; run(heldMs / 1000.0); g_in[PIN_ENC_SW] = 1; run(0.7); }   // press, release, wait out the double-click window

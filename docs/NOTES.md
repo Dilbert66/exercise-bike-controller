@@ -48,16 +48,24 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
 4. r36 (supported ranges and training status over Bluetooth) not yet checked in nRF Connect.
 5. README wants a photo of a finished install.
 6. The setup wizard's pulse counting still uses the short 30 ms filter (the r39 speed fix does not apply there).
-7. Motor erratic while settling on downward moves; seen in the logs of 31 December (r39, and the r36 copy before it),
+7. Motor erratic while settling on downward moves: corrected for in r41, but the cause is still open. Seen in the logs of 31 December (r39, and the r36 copy before it),
    with the pedals still and turning.
    - The position reads low while the motor is powered, in both directions: on 3 of 3 upward starts it first fell by
      about 40-95 counts. So downward moves stop early, the reading rises again, and they end about 35-60 counts short.
    - An error left near DEADBAND_START (80) lets noise or drift start another move. Worst case: target 1200 hunted for
      about 5 s between 1171 and 1290. Upward moves are one smooth run, ending about 35-45 counts too high.
-   - Cause not found; probably electrical. To measure, motor stopped and driving down: the sensor's 3.3 V supply, ESP32
-     GND against sensor GND, and battery voltage.
-   - Firmware idea: cut the motor near the target, take a true reading, then decide whether to go on; and do not let
-     one noisy reading start a move.
+   - Cause not found. The owner measured that neither the sensor's 3.3 V supply nor the ground difference changes much
+     while driving (a meter can miss short dips). Battery 7.5 V, motor power 92 %.
+   - r40 learns, per direction, how far from the target a move ends, and cuts the next move earlier or later by that much.
+     Kept in RAM, so the first two moves or so each way after a restart are less exact. A settled bike now goes by an
+     averaged error, so single noisy readings do not start a move. On the bike, 31 December: downward moves are one
+     smooth run ending within about 5 counts (correction steady at 62-69), no hunting. Upward moves ended 22-46 off.
+   - r39 ended upward moves 23-44 too high almost every time, whatever the speed, so a steady correction should do. r40
+     judged a stop before the bike stood still and corrected too much after each one. r41 waits for standstill and
+     corrects gently after the first two moves (fast again if two moves in a row miss the same way).
+   - r41 on the bike, 31 December: after the first two moves each way, upward moves ended 2-20 off (one 44 short at the
+     high limit) and downward moves 6-22 too high, without hunting or faults. Upward moves need less correction near the
+     high end. Good enough; possible next step: save the learned corrections, so the first moves after a restart are right.
 
 ## Before ordering or plugging in
 
@@ -81,6 +89,10 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   Run the scenarios one at a time: they share `/tmp/bike_flash.dat`.
 - r39 on the bike, 31 December 2026: a ride mostly at 76-93 rpm (123 pulses, 615 m) had no speed drop-outs or jumps,
   also while the motor moved. The motor still settles badly on downward moves (open item 7).
+- r41 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
+  `tests/stops.inc` runs in PWM mode, as on the bike; r39 fails it in the way the bike's log shows. The other tests run
+  in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r41 share three failures in `boot`,
+  `web` and `opts`, not studied; they look like checks written for full-speed mode.
 - Not compiled for ESP32-C3 (and the board does not fit it).
 
 ## Not in this folder

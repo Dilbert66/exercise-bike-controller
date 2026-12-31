@@ -29,3 +29,6 @@ A summary written from the working conversation, not a transcript. Order is appr
     shorter, and the bike searches once at start so the setup page opens with the list.
 13. **Speed drop-outs (r39).** A second pulse arriving soon after a real one is now ignored, so the speed no longer
     drops to 0 while pedalling. This was first made on a copy of r36 and called "r37" there; that is not the r37 above.
+14. **Stopping (r40, r41).** The bike's own log showed downward moves stopping short, waiting and starting again, because the
+    position reads low while the motor is powered. The firmware now learns this error and corrects for it.
+    r41 judges a stop only at standstill and corrects more gently, for steadier upward moves.

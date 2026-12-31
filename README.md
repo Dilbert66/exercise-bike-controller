@@ -204,7 +204,7 @@ Shows what the bike is doing and accepts commands (type `help`). Use **Download*
 | `.github/workflows/` | Builds and publishes the install page on GitHub |
 | `hardware/` | KiCad project, Gerbers, schematics, parts list, perfboard wiring, enclosure sketches |
 | `tests/` | Compile check and simulation against stand-in libraries |
-| `docs/` | Project notes, history, installer notes and pictures |
+| `docs/` | Notes for developers (start with [DEVELOPMENT.md](docs/DEVELOPMENT.md)), project notes, history, installer notes and pictures |
 | `COPYING.LESSER`, `COPYING` | Licence texts |
 
 ## How this was made

@@ -1,6 +1,6 @@
-# Exercise bike resistance controller (ESP32)
+# Notes for developers
 
-Read `docs/NOTES.md` (current state, rules, open issues) and `docs/HISTORY.md` (how it got here) before changing anything.
+Read [NOTES.md](NOTES.md) (current state, rules, open issues) and [HISTORY.md](HISTORY.md) (how it got here) before changing anything. Paths below are from the top folder of the project.
 
 - Firmware: `exercise_bike_controller/exercise_bike_controller.ino` (the only source), currently r48 (`web/firmware` still holds r38; `tools/build.sh` updates it). Raise `FIRMWARE_TAG` on every release.
 - Compile check without hardware: `tests/check.sh`

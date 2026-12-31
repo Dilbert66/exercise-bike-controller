@@ -33,3 +33,5 @@ A summary written from the working conversation, not a transcript. Order is appr
     position reads low while the motor is powered. The firmware now learns this error and corrects for it.
     r41 judges a stop only at standstill and corrects more gently, for steadier upward moves.
     r42 keeps what was learned across restarts.
+15. **Knob during app rides (r43).** A turn of the knob used to be undone by the app's next road grade. It is now kept on
+    top of the grade, as an option on the web page (on by default).

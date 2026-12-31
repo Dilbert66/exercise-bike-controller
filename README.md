@@ -121,7 +121,7 @@ No Wi-Fi? Choose **Bluetooth only, do not ask again**.
 
 | Action | Result |
 |---|---|
-| Turn the knob | Resistance up or down |
+| Turn the knob | Resistance up or down. While an app sets the hills: the whole ride harder or easier (see [Apps and Bluetooth](#apps-and-bluetooth)) |
 | Press the button once | Go to mid-range, clear a fault, or confirm a change asked for on the web page |
 | Hold the button while switching on | Open the Wi-Fi setup |
 | Hold it for 10 seconds while switching on | Also reset the passwords |
@@ -157,6 +157,8 @@ Use after changing limits or repairing the resistance mechanism. The bike restar
 ### Apps and Bluetooth
 
 What the bike reports to apps. The defaults are a good start. Saved without confirmation.
+
+**Keep knob turns while an app sets the hills** (on by default): when an app sends the road grade, a turn of the knob is added to it, until you turn it back or the app disconnects. Switch it off if the app should always decide.
 
 <img src="docs/images/web-apps.png" width="360" alt="App settings">
 

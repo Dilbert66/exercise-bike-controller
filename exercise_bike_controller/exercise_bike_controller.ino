@@ -257,7 +257,7 @@ struct SettingDef {
 };
 enum SettingGroup { GROUP_LIMITS = 0, GROUP_APPS = 1 };   // safety limits (confirmed at the bike) / what the apps are told (no confirmation)
 enum SettingId { SET_HARD_MIN = 0, SET_HARD_MAX = 1, SET_ALLOW_LOW = 2, SET_ALLOW_HIGH = 3,
-                 SET_TRAVEL = 4, SET_BLE_RES = 5, SET_BLE_PWR = 6, SET_PWR_A = 7, SET_PWR_B = 8, SET_RES_SET_MAX = 9, SET_RES_REP_MAX = 10, SET_PWR_TABLE = 11 };   // order of SETTINGS[]
+                 SET_TRAVEL = 4, SET_BLE_RES = 5, SET_BLE_PWR = 6, SET_PWR_A = 7, SET_PWR_B = 8, SET_RES_SET_MAX = 9, SET_RES_REP_MAX = 10, SET_PWR_TABLE = 11, SET_KNOB_GRADE = 12 };   // order of SETTINGS[]
 enum PendingKind { PEND_LIMITS = 0, PEND_RECAL = 1, PEND_SETUP = 2, PEND_RESET = 3, PEND_OPTS = 4 };                   // what a waiting confirmation is for
 struct BikeOptions { int ctrl, minUp, minDn, tauUp, tauDn, btn, pwr; String apPass, webPass; bool webOff; };   // the web page options
 
@@ -386,7 +386,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r42";
+const char*    FIRMWARE_TAG          = "r43";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -401,6 +401,7 @@ const int  POWER_B_DEFAULT = 30;                 // extra watts per pedal rpm fo
 const int  POWER_TABLE_DEFAULT = 1;              // 1 = power from the measured Echelon table, 0 = the simple formula above
 const int  RES_SET_MAX_DEFAULT    = 100;         // when an app SETS the resistance, this number (in tenths) means 100%: 100 = 10.0
 const int  RES_REPORT_MAX_DEFAULT = 100;         // in the bike data, 100% resistance is reported as this number
+const int  KNOB_ON_GRADE_DEFAULT  = 1;           // while an app sends the road grade: 1 = turning the knob adds to it, 0 = the app's next grade replaces it
 const int  FTMS_RESISTANCE_BYTES  = 2;           // width of the resistance field in the bike data: 2 (the standard, signed 16-bit).
                                                  //   Use 1 only if an app mis-reads power or time once resistance is on.
 
@@ -514,6 +515,7 @@ int  pwrA = POWER_A_DEFAULT, pwrB = POWER_B_DEFAULT;        // the simple power 
 int  pwrTable = POWER_TABLE_DEFAULT;                          // 1 = use the measured table instead
 int  resSetMax = RES_SET_MAX_DEFAULT;                       // resistance number (tenths) an app sends for 100%
 int  resRepMax = RES_REPORT_MAX_DEFAULT;                    // resistance number reported to apps at 100%
+int  knobOnGrade = KNOB_ON_GRADE_DEFAULT;                   // 1 = a knob turn stays, on top of the road grade an app sends
 
 int softMinBound()  { return hardPotMin + allowLow; }   // lowest value a stored limit may have
 int softMaxBound()  { return hardPotMax - allowHigh; }   // highest value a stored limit may have
@@ -1802,6 +1804,11 @@ uint32_t bikeDataCount = 0;                // packets sent since start-up
 int      ftmsLastOp = -1;                  // the last request an app sent, and how it was answered
 uint8_t  ftmsLastResult = 0;
 uint32_t ftmsLastAtMs = 0;
+// While an app sends the road grade, a turn of the knob is kept as a difference to the app's resistance.
+bool     gradeActive = false;              // the connected app has sent a grade
+float    gradeLevelPct = 0;                // resistance for the last grade (% of the working range), without the knob
+float    knobOffsetPct = 0;                // what the knob adds to it (can be negative)
+bool     knobOffsetNews = false;           // it changed since the last grade: write it in the log
 
 FtmsWrite ftmsQueue[4];
 volatile uint8_t ftmsQHead = 0, ftmsQTail = 0;
@@ -1824,6 +1831,35 @@ int setResistancePct(float pct) {
   target = constrain(levelToPot(pct), (float)potMin, (float)potMax);
   holding = false;
   return 0;
+}
+
+// The app no longer sets the resistance by grade: the knob difference no longer means anything
+void gradeEnd() {
+  gradeActive = false;
+  knobOffsetPct = 0;
+  knobOffsetNews = false;
+}
+
+// The knob has just moved the target. During a grade ride, keep that as a difference to the app's resistance.
+void gradeKnobTurned() {
+  if (!gradeActive || !bleConnected || !knobOnGrade) { knobOffsetPct = 0; return; }
+  knobOffsetPct = potToLevel(target) - gradeLevelPct;
+  if (fabsf(knobOffsetPct) < 1.0f) knobOffsetPct = 0;              // turned back
+  knobOffsetNews = true;
+}
+
+// A road grade from the app. Apps send one every second: only move the motor when the resistance really changes.
+void gradeApply(const char* what, float gradePct) {
+  gradeActive = true;
+  gradeLevelPct = gradeToLevelPct(gradePct);
+  if (!knobOnGrade) { knobOffsetPct = 0; knobOffsetNews = false; }
+  if (knobOffsetNews) BikeLog.printf("Knob: %+.0f%% on top of the app's grade from now on\n", knobOffsetPct);
+  knobOffsetNews = false;
+  float pct = constrain(gradeLevelPct + knobOffsetPct, 0.0f, 100.0f);
+  if (fabsf(pct - potToLevel(target)) < FTMS_SIM_MIN_CHANGE_PCT) return;
+  setResistancePct(pct);
+  if (knobOffsetPct != 0) BikeLog.printf("BLE: %s %.1f%% and knob %+.0f%% -> resistance %.0f%% (target %.0f)\n", what, gradePct, knobOffsetPct, pct, target);
+  else                    BikeLog.printf("BLE: %s %.1f%% -> resistance %.0f%% (target %.0f)\n", what, gradePct, pct, target);
 }
 
 // ---- Control Point write queue (BLE task -> loop) ----
@@ -1926,6 +1962,7 @@ void ftmsHandleWrite(const FtmsWrite &w) {
       break;
 
     case FTMS_OP_RESET: {
+      gradeEnd();
       tripBasePulses = curCount;                 // new session: distance and time start again
       ftmsSetRunning(false);                     // stop the clock first (this adds the current run to the total)...
       ftmsElapsedMs = 0;                         // ...then clear the total
@@ -1941,6 +1978,7 @@ void ftmsHandleWrite(const FtmsWrite &w) {
       if (lvl > resSetMax) { ftmsRespond(op, FTMS_RES_INVALID_PARAM); break; }
       float pct = lvl * 100.0f / (float)resSetMax;
       if (setResistancePct(pct) != 0) { ftmsRespond(op, FTMS_RES_FAILED); break; }
+      gradeEnd();
       ftmsRespond(op, FTMS_RES_SUCCESS);
       uint8_t st[2] = { 0x07, lvl };
       ftmsStatus(st, 2);
@@ -1970,12 +2008,7 @@ void ftmsHandleWrite(const FtmsWrite &w) {
       if (w.len < 3) { ftmsRespond(op, FTMS_RES_INVALID_PARAM); break; }
       if (!calibrated || fault || editMode != EDIT_NONE) { ftmsRespond(op, FTMS_RES_FAILED); break; }
       int16_t incl = (int16_t)(w.data[1] | (w.data[2] << 8));
-      float gradePct = incl * 0.1f;
-      float pct = gradeToLevelPct(gradePct);
-      if (fabsf(pct - potToLevel(target)) >= FTMS_SIM_MIN_CHANGE_PCT) {
-        setResistancePct(pct);
-        BikeLog.printf("BLE: inclination %.1f%% -> resistance %.0f%% (target %.0f)\n", gradePct, pct, target);
-      }
+      gradeApply("inclination", incl * 0.1f);
       ftmsRespond(op, FTMS_RES_SUCCESS);
       uint8_t st[3] = { 0x06, w.data[1], w.data[2] };   // Fitness Machine Status: target inclination changed
       ftmsStatus(st, 3);
@@ -1987,13 +2020,7 @@ void ftmsHandleWrite(const FtmsWrite &w) {
       if (w.len < 7) { ftmsRespond(op, FTMS_RES_INVALID_PARAM); break; }
       if (!calibrated || fault || editMode != EDIT_NONE) { ftmsRespond(op, FTMS_RES_FAILED); break; }
       int16_t grade = (int16_t)(w.data[3] | (w.data[4] << 8));     // 0.01 %
-      float gradePct = grade * 0.01f;
-      float pct = gradeToLevelPct(gradePct);
-      // Apps send a new grade every second: only move the motor when the resistance really changes
-      if (fabsf(pct - potToLevel(target)) >= FTMS_SIM_MIN_CHANGE_PCT) {
-        setResistancePct(pct);
-        BikeLog.printf("BLE: grade %.1f%% -> resistance %.0f%% (target %.0f)\n", gradePct, pct, target);
-      }
+      gradeApply("grade", grade * 0.01f);
       ftmsRespond(op, FTMS_RES_SUCCESS);
       uint8_t st[7] = { 0x12, w.data[1], w.data[2], w.data[3], w.data[4], w.data[5], w.data[6] };
       ftmsStatus(st, 7);                         // tell the app the simulation parameters were accepted
@@ -2188,7 +2215,7 @@ void bleLoop(uint32_t now) {
                     ftmsBikeDataFlags() & 0xFF, ftmsBikeDataFlags() >> 8, ftmsBikeDataFlags(), bleReportRes ? "ON" : "off", bleReportPower ? "ON" : "off");
       BikeLog.println("BLE: the app must SUBSCRIBE (notify) to Indoor Bike Data (2AD2) to receive it.");
     }
-    else { ftmsControlGranted = false; BikeLog.println("BLE: app disconnected."); }
+    else { ftmsControlGranted = false; gradeEnd(); BikeLog.println("BLE: app disconnected."); }
   }
   if (bleNeedAdvertise) {
     bleNeedAdvertise = false;
@@ -2339,6 +2366,9 @@ SettingDef SETTINGS[] = {
   { "pwrTbl", "Estimate power from the measured table",
     "Uses power meter readings from an Echelon bike. Set to 0 to use the two numbers above instead.",
     "1 = table, 0 = two numbers", 0, 1, &pwrTable, POWER_TABLE_DEFAULT, false, GROUP_APPS },
+  { "knobGrd", "Keep knob turns while an app sets the hills",
+    "When an app sends the road grade, turning the knob makes the whole ride harder or easier, until you turn it back or the app disconnects. Set to 0 to let the app replace what you turned.",
+    "1 = keep, 0 = app decides", 0, 1, &knobOnGrade, KNOB_ON_GRADE_DEFAULT, false, GROUP_APPS },
 };
 const int N_SETTINGS = sizeof(SETTINGS) / sizeof(SETTINGS[0]);
 
@@ -4332,6 +4362,9 @@ void applyClicks(int32_t clicks) {
   if (abs(clicks) > 1) mult = FAST_TURN_MULT;                  // several clicks seen at once (or typed as +N) are a fast turn
   target += clicks * STEP_PER_DETENT * mult * ENC_DIRECTION * (RESISTANCE_RISES_WITH_POT ? 1 : -1);
   target = constrain(target, (float)potMin, (float)potMax);   // stay in range
+#if ENABLE_BLE_FTMS
+  gradeKnobTurned();
+#endif
 }
 
 void handleCommand(String cmd) {

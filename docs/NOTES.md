@@ -94,9 +94,13 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   Run the scenarios one at a time: they share `/tmp/bike_flash.dat`.
 - r39 on the bike, 31 December 2026: a ride mostly at 76-93 rpm (123 pulses, 615 m) had no speed drop-outs or jumps,
   also while the motor moved. The motor still settles badly on downward moves (open item 7).
-- r42 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
+- r42 with an app sending road grades, 31 December 2026: 86-94 rpm without drop-outs, all logged requests answered with
+  success, resistance followed the grade (small upward steps ended up to 45 counts too high). Each knob turn was undone by
+  the app's next grade; r43 keeps it as a difference on top of the grade (web page option, on by default). The r43 option
+  passes the simulation (`tests/knobgrade.inc`) and is NOT YET TRIED on the bike.
+- r43 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
   `tests/stops.inc` and `tests/stopsave.inc` run in PWM mode, as on the bike; r39 fails the first in the
-  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r42 share three failures in `boot`,
+  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r43 share three failures in `boot`,
   `web` and `opts`, not studied; they look like checks written for full-speed mode.
 - Not compiled for ESP32-C3 (and the board does not fit it).
 

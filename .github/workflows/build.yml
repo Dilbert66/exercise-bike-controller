@@ -18,6 +18,7 @@ concurrency:
 
 env:
   ESP32_CORE: "3.3.13"
+  NIMBLE: "2.6.1"
   ESP32_INDEX: "https://espressif.github.io/arduino-esp32/package_esp32_index.json"
 
 jobs:
@@ -30,6 +31,8 @@ jobs:
         run: |
           arduino-cli core update-index --additional-urls "$ESP32_INDEX"
           arduino-cli core install "esp32:esp32@$ESP32_CORE" --additional-urls "$ESP32_INDEX"
+      - name: Install the Bluetooth library
+        run: arduino-cli lib install "NimBLE-Arduino@$NIMBLE"
       - name: Compile
         run: bash tools/build.sh
       - uses: actions/upload-pages-artifact@v5

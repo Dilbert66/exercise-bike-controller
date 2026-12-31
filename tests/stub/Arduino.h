@@ -80,7 +80,7 @@ inline long map(long x, long a, long b, long c, long d) { return (x - a) * (d - 
 enum esp_reset_reason_t { ESP_RST_UNKNOWN, ESP_RST_POWERON, ESP_RST_EXT, ESP_RST_SW, ESP_RST_PANIC, ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT, ESP_RST_DEEPSLEEP, ESP_RST_BROWNOUT };
 inline esp_reset_reason_t esp_reset_reason() { return ESP_RST_POWERON; }
 inline void (*g_restartHook)() = nullptr;               // a test program makes a restart a real restart (re-launch, flash kept)
-struct EspClass { int restarts = 0; uint32_t getFreeHeap() { return 90000; } uint32_t getMaxAllocHeap() { return 40000; } void restart() { restarts++; if (g_restartHook) g_restartHook(); } };
+struct EspClass { int restarts = 0; uint32_t getFreeHeap() { return 90000; } uint32_t getMinFreeHeap() { return 50000; } uint32_t getMaxAllocHeap() { return 40000; } void restart() { restarts++; if (g_restartHook) g_restartHook(); } };
 inline EspClass ESP;
 
 // ---- String ----

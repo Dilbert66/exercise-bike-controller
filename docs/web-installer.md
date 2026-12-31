@@ -17,4 +17,4 @@ To release an update, edit the sketch, raise `FIRMWARE_TAG`, and push.
 
 Without GitHub: upload the `web` folder to any https web host.
 
-Builds use Arduino-ESP32 core 3.3.13, board "ESP32 Dev Module", partition scheme "Huge APP", flash mode "DIO".
+Builds use Arduino-ESP32 core 3.3.13, the library NimBLE-Arduino 2.6.1, board "ESP32 Dev Module", partition scheme "Huge APP", flash mode "DIO".

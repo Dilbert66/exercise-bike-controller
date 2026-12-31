@@ -39,3 +39,8 @@ A summary written from the working conversation, not a transcript. Order is appr
     the knob part for every later ride.
 17. **Settings missing on the web page (r45).** With little free memory the settings list was cut off. The big answers now
     come from a fixed buffer, and the page makes one request at a time.
+18. **Memory in the log (r46).** One line per startup step (Wi-Fi, web server, Bluetooth, app connected) shows what it took.
+19. **Hills after a reconnect (r47).** QZ kept sending grades without asking for control again, and the bike refused them all.
+    A grade or resistance now counts as the request.
+20. **NimBLE (r48).** A lighter Bluetooth library. It leaves about 90 kB free instead of about 20 kB. People who compile the
+    sketch themselves have to install it.

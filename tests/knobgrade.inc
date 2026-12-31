@@ -24,6 +24,11 @@ static void scenarioRun() {
   double before = target; turnKnob(4); run(1); check(target > before, "without an app the knob works as always");
   BLEDevice::server->cb->onConnect(BLEDevice::server); run(0.1); app({0x00}); ride(0, 3); check(at(20), "a new connection starts without a difference");
   knobOnGrade = 0; turnKnob(12); run(0.5); check(!at(20, 3), "option off: the knob still works (the line above is expected)"); ride(0, 3); check(at(20), "...and the next grade replaces it");
+  // an app that reconnects and does not ask for control again
+  BLEDevice::server->cb->onDisconnect(BLEDevice::server); run(0.5); BLEDevice::server->cb->onConnect(BLEDevice::server); run(0.1);
+  app({0x07}); check(chControl->sent.back() == std::vector<uint8_t>({0x80, 0x07, 0x05}), "other commands still need the request");
+  ride(3, 1); check(chControl->sent.back() == std::vector<uint8_t>({0x80, 0x11, 0x01}) && at(36), "reconnected without asking: the hill is followed");
+  ride(0, 3); check(at(20) && logHas("without asking for it first"), "and it is in the log");
   // the bigger answers are complete, and as long as announced
   { std::string a = http("GET", "/api/schema"); int keys = 0; for (int i = 0; i < N_SETTINGS; i++) if (contains(a, (std::string("{\"key\":\"") + SETTINGS[i].key + "\"").c_str()) && contains(a, SETTINGS[i].help)) keys++;
     check(keys == N_SETTINGS && a.front() == '[' && a.back() == ']' && webServer.declaredLength == a.size() && a.size() > 4096, "settings list complete: " + std::to_string(a.size()) + " bytes");

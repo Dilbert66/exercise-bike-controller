@@ -1,7 +1,7 @@
 /*
  * ESP32 exercise bike controller: the tension (resistance) motor with calibration and encoder control,
  * plus the wheel speed sensor. Another program (the host) sets the resistance and reads the speed over serial.
- * Arduino-ESP32 core 3.x (uses ledcAttach). L293D driver, DC motor + potentiometer feedback.
+ * Arduino-ESP32 core 3.x (uses ledcAttach) and the library NimBLE-Arduino (Tools > Manage Libraries). L293D driver, DC motor + potentiometer feedback.
  *
  * ======================================================================
  *  CONTROL MODE (chosen on the web page; CONTROL_MODE below is only the value for a new board):
@@ -167,14 +167,26 @@ bool bikeSetUp     = false;          // the setup wizard has been completed (unt
 bool buttonSeen    = false;          // a button press has been seen since switching on
 #define CLEAR_FAULT_HINT (knobHasButton ? "short-press the button" : "turn the knob a couple of clicks")
 
-#if ENABLE_BLE_FTMS
+// Bluetooth library: 1 = NimBLE-Arduino by h2zero (install it once: Arduino IDE > Tools > Manage Libraries; tested with 2.6.1),
+// 0 = the one that comes with the ESP32 core. NimBLE leaves about 70 kB more memory free on this bike.
+#ifndef BLE_USE_NIMBLE
+  #define BLE_USE_NIMBLE 1
+#endif
+
+#if ENABLE_BLE_FTMS && BLE_USE_NIMBLE
+  #if !__has_include(<NimBLEDevice.h>)
+    #error "Please install the library NimBLE-Arduino by h2zero: Arduino IDE > Tools > Manage Libraries. (Or set BLE_USE_NIMBLE to 0.)"
+  #endif
+  #include <NimBLEDevice.h>        // it defines the names BLEDevice, BLEServer ... as its own
+  #define BLE_PROP(p) NIMBLE_PROPERTY::p
+#elif ENABLE_BLE_FTMS
+  #define BLE_PROP(p) BLECharacteristic::PROPERTY_##p
   #include <BLEDevice.h>
   #include <BLEServer.h>
   #include <BLEUtils.h>
   // The standard Arduino BLE library (Bluedroid) does NOT add the notification descriptor (CCCD, 0x2902) by itself:
   // without it, apps such as nRF Connect show no notify/indicate button and cannot subscribe. It is added by hand
-  // below (only if it is not already there). Define BLE_MANUAL_CCCD as 0 above this line only if you build with
-  // NimBLE, which adds it automatically.
+  // below (only if it is not already there).
   #ifndef BLE_MANUAL_CCCD
     #define BLE_MANUAL_CCCD 1
   #endif
@@ -260,6 +272,15 @@ enum SettingId { SET_HARD_MIN = 0, SET_HARD_MAX = 1, SET_ALLOW_LOW = 2, SET_ALLO
                  SET_TRAVEL = 4, SET_BLE_RES = 5, SET_BLE_PWR = 6, SET_PWR_A = 7, SET_PWR_B = 8, SET_RES_SET_MAX = 9, SET_RES_REP_MAX = 10, SET_PWR_TABLE = 11, SET_KNOB_GRADE = 12, SET_GRADE_ADJ = 13 };   // order of SETTINGS[]
 enum PendingKind { PEND_LIMITS = 0, PEND_RECAL = 1, PEND_SETUP = 2, PEND_RESET = 3, PEND_OPTS = 4 };                   // what a waiting confirmation is for
 struct BikeOptions { int ctrl, minUp, minDn, tauUp, tauDn, btn, pwr; String apPass, webPass; bool webOff; };   // the web page options
+
+// One log line per startup step: how much memory it took and what is left. "Lowest" is the least that was ever free.
+void memLog(const char* step) {
+  static uint32_t before = 0;
+  uint32_t now = ESP.getFreeHeap();
+  BikeLog.printf("Memory after %s: %lu bytes free (%+ld), largest block %lu, lowest %lu\n", step, (unsigned long)now,
+                before ? (long)now - (long)before : 0L, (unsigned long)ESP.getMaxAllocHeap(), (unsigned long)ESP.getMinFreeHeap());
+  before = now;
+}
 
 // ======================================================================
 // Pins
@@ -386,7 +407,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r45";
+const char*    FIRMWARE_TAG          = "r48";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -1880,6 +1901,11 @@ bool gradeMakeNormal() {
 }
 
 // ---- Control Point write queue (BLE task -> loop) ----
+#if BLE_USE_NIMBLE
+// Does every message arrive, and does every reply reach the app? Filled in the Bluetooth task, printed by bleChecks().
+volatile uint32_t bleWrites = 0, bleReplyOk = 0, bleReplyBad = 0, bleQueueFull = 0;
+volatile int bleBadCode = 0, bleSubControl = -1, bleSubData = -1;
+#endif
 void ftmsPush(const uint8_t* d, size_t n) {
   if (n == 0 || n > 20) return;
   portENTER_CRITICAL(&ftmsMux);
@@ -1889,6 +1915,9 @@ void ftmsPush(const uint8_t* d, size_t n) {
     memcpy(ftmsQueue[ftmsQHead].data, d, n);
     ftmsQHead = next;
   }
+#if BLE_USE_NIMBLE
+  else bleQueueFull = bleQueueFull + 1;
+#endif
   portEXIT_CRITICAL(&ftmsMux);
 }
 
@@ -1905,12 +1934,32 @@ bool ftmsPop(FtmsWrite &out) {
 }
 
 class FtmsServerCallbacks : public BLEServerCallbacks {
+#if BLE_USE_NIMBLE
+  void onConnect(BLEServer *server, BLEConnInfo& info) override { bleConnected = true; }
+  void onDisconnect(BLEServer *server, BLEConnInfo& info, int reason) override { bleConnected = false; bleNeedAdvertise = true; }
+#else
   void onConnect(BLEServer *server) { bleConnected = true; }
   void onDisconnect(BLEServer *server) { bleConnected = false; bleNeedAdvertise = true; }
+#endif
 };
 
+#if BLE_USE_NIMBLE
+class BikeDataCallbacks : public BLECharacteristicCallbacks {
+  void onSubscribe(BLECharacteristic *c, BLEConnInfo& info, uint16_t sub) override { bleSubData = sub; }
+};
+#endif
+
 class FtmsControlCallbacks : public BLECharacteristicCallbacks {
+#if BLE_USE_NIMBLE
+  void onSubscribe(BLECharacteristic *c, BLEConnInfo& info, uint16_t sub) override { bleSubControl = sub; }
+  void onStatus(BLECharacteristic *c, BLEConnInfo& info, int code) override {
+    if (code == 0 || code == BLE_HS_EDONE) bleReplyOk = bleReplyOk + 1;          // the app confirmed it
+    else { bleReplyBad = bleReplyBad + 1; bleBadCode = code; }
+  }
+  void onWrite(BLECharacteristic *c, BLEConnInfo& info) override { bleWrites = bleWrites + 1; NimBLEAttValue v = c->getValue(); ftmsPush(v.data(), v.length()); }
+#else
   void onWrite(BLECharacteristic *c) { ftmsPush(c->getData(), c->getLength()); }
+#endif
 };
 
 const char* ftmsResultName(uint8_t result) {
@@ -1932,8 +1981,13 @@ void ftmsRespond(uint8_t op, uint8_t result) {
   ftmsLastAtMs = millis();
   BikeLog.printf("BLE: app request %02X answered with %s\n", op, ftmsResultName(result));
   uint8_t r[3] = { FTMS_OP_RESPONSE, op, result };
+#if BLE_USE_NIMBLE
+  // From its own buffer: the characteristic's value is also where the app's next message lands, which could overwrite the reply
+  if (!chControl->indicate(r, 3)) BikeLog.println("BLE check: this reply could NOT be sent.");
+#else
   chControl->setValue(r, 3);
   chControl->indicate();
+#endif
 }
 
 void ftmsStatus(const uint8_t *d, size_t n) {
@@ -1965,6 +2019,13 @@ uint16_t ftmsElapsedSeconds() {
 // Act on one Control Point request (called from loop())
 void ftmsHandleWrite(const FtmsWrite &w) {
   uint8_t op = w.data[0];
+
+  // An app that reconnects during a ride may go on sending the hills without asking for control again (seen with QZ).
+  // Refusing them left the rider with a fixed resistance, so a resistance or grade counts as the request.
+  if (!ftmsControlGranted && (op == FTMS_OP_SET_RESISTANCE || op == FTMS_OP_SET_INCLINATION || op == FTMS_OP_SET_SIM)) {
+    ftmsControlGranted = true;
+    BikeLog.println("BLE: app took control (without asking for it first).");
+  }
 
   if (op != FTMS_OP_REQUEST_CONTROL && !ftmsControlGranted) {
     ftmsRespond(op, FTMS_RES_NOT_PERMITTED);
@@ -2143,7 +2204,7 @@ void ftmsNotifyBikeData() {
 
 // Give a notify/indicate characteristic its CCCD (0x2902) unless it already has one
 void bleAddCccd(BLECharacteristic *c) {
-#if BLE_MANUAL_CCCD
+#if BLE_MANUAL_CCCD && !BLE_USE_NIMBLE                 // NimBLE adds it by itself
   if (c->getDescriptorByUUID(BLEUUID((uint16_t)0x2902)) == nullptr) c->addDescriptor(new BLE2902());
 #else
   (void)c;
@@ -2157,10 +2218,14 @@ void bleInit() {
 
   // Fitness Machine Service. The second number is how many attribute entries are reserved for it: each characteristic
   // uses 2 and each notify/indicate descriptor 1 (19 in all). The library's default of 15 would drop the last ones.
+#if BLE_USE_NIMBLE
+  BLEService *svc = bleServer->createService(BLEUUID((uint16_t)0x1826));       // it counts the entries by itself
+#else
   BLEService *svc = bleServer->createService(BLEUUID((uint16_t)0x1826), 30);
+#endif
 
   // Fitness Machine Feature (read): cadence, total distance, elapsed time; targets: resistance (+ bike simulation)
-  BLECharacteristic *chFeature = svc->createCharacteristic(BLEUUID((uint16_t)0x2ACC), BLECharacteristic::PROPERTY_READ);
+  BLECharacteristic *chFeature = svc->createCharacteristic(BLEUUID((uint16_t)0x2ACC), BLE_PROP(READ));
   uint32_t machineFeatures = 0x00001006                                         // bit1 cadence, bit2 total distance, bit12 elapsed time
                            | (bleReportRes   ? 0x00000080 : 0)                    // bit7 resistance level
                            | (bleReportPower ? 0x00004000 : 0);                   // bit14 power measurement
@@ -2172,18 +2237,21 @@ void bleInit() {
   chFeature->setValue(feat, 8);
 
   // Indoor Bike Data (notify)
-  chBikeData = svc->createCharacteristic(BLEUUID((uint16_t)0x2AD2), BLECharacteristic::PROPERTY_NOTIFY);
+  chBikeData = svc->createCharacteristic(BLEUUID((uint16_t)0x2AD2), BLE_PROP(NOTIFY));
   bleAddCccd(chBikeData);
+#if BLE_USE_NIMBLE
+  chBikeData->setCallbacks(new BikeDataCallbacks());
+#endif
 
   // Supported Resistance Level Range (read): min, max, step in 0.1 units
-  BLECharacteristic *chRange = svc->createCharacteristic(BLEUUID((uint16_t)0x2AD6), BLECharacteristic::PROPERTY_READ);
+  BLECharacteristic *chRange = svc->createCharacteristic(BLEUUID((uint16_t)0x2AD6), BLE_PROP(READ));
   uint8_t range[6] = { 0, 0, (uint8_t)(resSetMax & 0xFF), (uint8_t)(resSetMax >> 8),
                        (uint8_t)(FTMS_RES_STEP_X10 & 0xFF), (uint8_t)(FTMS_RES_STEP_X10 >> 8) };
   chRange->setValue(range, 6);
 
   // Supported Inclination Range (read): needed because apps may set an inclination. Min, max, step in 0.1 % units
   if (FTMS_ACCEPT_SIM_PARAMS) {
-    BLECharacteristic *chIncl = svc->createCharacteristic(BLEUUID((uint16_t)0x2AD5), BLECharacteristic::PROPERTY_READ);
+    BLECharacteristic *chIncl = svc->createCharacteristic(BLEUUID((uint16_t)0x2AD5), BLE_PROP(READ));
     const int16_t inclMin = (int16_t)lroundf(FTMS_GRADE_MIN_PCT * 10.0f), inclMax = (int16_t)lroundf(FTMS_GRADE_MAX_PCT * 10.0f);
     uint8_t incl[6] = { (uint8_t)(inclMin & 0xFF), (uint8_t)((uint16_t)inclMin >> 8),
                         (uint8_t)(inclMax & 0xFF), (uint8_t)((uint16_t)inclMax >> 8), 1, 0 };
@@ -2193,35 +2261,68 @@ void bleInit() {
   // Fitness Machine Control Point (write + indicate)
   // Write (the standard) AND write-without-response (some clients use it) are both accepted; answers come back as indications.
   chControl = svc->createCharacteristic(BLEUUID((uint16_t)0x2AD9),
-                                        BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR |
-                                        BLECharacteristic::PROPERTY_INDICATE);
+                                        BLE_PROP(WRITE) | BLE_PROP(WRITE_NR) |
+                                        BLE_PROP(INDICATE));
   chControl->setCallbacks(new FtmsControlCallbacks());
   bleAddCccd(chControl);
 
   // Fitness Machine Status (notify)
-  chStatus = svc->createCharacteristic(BLEUUID((uint16_t)0x2ADA), BLECharacteristic::PROPERTY_NOTIFY);
+  chStatus = svc->createCharacteristic(BLEUUID((uint16_t)0x2ADA), BLE_PROP(NOTIFY));
   bleAddCccd(chStatus);
 
   // Training Status (read + notify): idle / manual mode
   chTraining = svc->createCharacteristic(BLEUUID((uint16_t)0x2AD3),
-                                         BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+                                         BLE_PROP(READ) | BLE_PROP(NOTIFY));
   bleAddCccd(chTraining);
   uint8_t training0[2] = { 0x00, 0x01 };                                       // flags, status = idle
   chTraining->setValue(training0, 2);
 
+#if BLE_USE_NIMBLE
+  if (!bleServer->start()) BikeLog.println("BLE: the Bluetooth service did NOT start.");
+#else
   svc->start();
   BikeLog.printf("BLE: notification descriptor (CCCD) present: bike data %s, control point %s, machine status %s, training status %s\n",
                 chBikeData->getDescriptorByUUID(BLEUUID((uint16_t)0x2902)) ? "yes" : "NO",
                 chControl->getDescriptorByUUID(BLEUUID((uint16_t)0x2902))  ? "yes" : "NO",
                 chStatus->getDescriptorByUUID(BLEUUID((uint16_t)0x2902))   ? "yes" : "NO",
                 chTraining->getDescriptorByUUID(BLEUUID((uint16_t)0x2902)) ? "yes" : "NO");
+#endif
 
   BLEAdvertising *adv = BLEDevice::getAdvertising();
   adv->addServiceUUID(BLEUUID((uint16_t)0x1826));
+#if BLE_USE_NIMBLE
+  adv->enableScanResponse(true);
+  adv->setName(BLE_DEVICE_NAME);
+  bleNeedAdvertise = !BLEDevice::startAdvertising();   // bleLoop() tries again if it failed
+#else
   adv->setScanResponse(true);
   BLEDevice::startAdvertising();
-  BikeLog.printf("BLE FTMS ready: advertising as '%s' (indoor bike).\n", BLE_DEVICE_NAME);
+#endif
+  BikeLog.printf("BLE FTMS ready: advertising as '%s' (indoor bike, %s, free memory %lu bytes).\n", BLE_DEVICE_NAME, BLE_USE_NIMBLE ? "NimBLE" : "Bluedroid", (unsigned long)ESP.getFreeHeap());
 }
+
+#if BLE_USE_NIMBLE
+void bleChecks(uint32_t now) {
+  static uint32_t badSeen = 0, fullSeen = 0;
+  static int subC = -1, subD = -1;
+  static bool quiet = false;
+  static uint32_t quietSince = 0;
+  if (subC != bleSubControl || subD != bleSubData) {
+    subC = bleSubControl; subD = bleSubData;
+    BikeLog.printf("BLE check: the app listens to: replies %s, bike data %s\n", subC > 0 ? "yes" : "no", subD > 0 ? "yes" : "no");
+  }
+  if (badSeen != bleReplyBad) { badSeen = bleReplyBad; BikeLog.printf("BLE check: a reply was not confirmed by the app (code %d)\n", bleBadCode); }
+  if (fullSeen != bleQueueFull) { fullSeen = bleQueueFull; BikeLog.println("BLE check: a message was dropped, too many at once."); }
+  if (!bleConnected || !gradeActive) { quiet = false; return; }
+  bool silent = now - ftmsLastAtMs > 5000;
+  if (silent && !quiet) {
+    quietSince = ftmsLastAtMs;
+    BikeLog.printf("BLE check: no message from the app for 5 s (so far %lu received, %lu replies confirmed, %lu failed)\n",
+                  (unsigned long)bleWrites, (unsigned long)bleReplyOk, (unsigned long)bleReplyBad);
+  } else if (!silent && quiet) BikeLog.printf("BLE check: messages are back after %lu s\n", (unsigned long)((now - quietSince) / 1000));
+  quiet = silent;
+}
+#endif
 
 // Call every loop
 void bleLoop(uint32_t now) {
@@ -2231,16 +2332,24 @@ void bleLoop(uint32_t now) {
       BikeLog.printf("BLE: app connected. Bike data goes out once a second (first two bytes, the flags: %02X %02X = 0x%04X; resistance %s, estimated power %s).\n",
                     ftmsBikeDataFlags() & 0xFF, ftmsBikeDataFlags() >> 8, ftmsBikeDataFlags(), bleReportRes ? "ON" : "off", bleReportPower ? "ON" : "off");
       BikeLog.println("BLE: the app must SUBSCRIBE (notify) to Indoor Bike Data (2AD2) to receive it.");
+      memLog("app connected");
     }
     else { ftmsControlGranted = false; gradeEnd(); BikeLog.println("BLE: app disconnected."); }
   }
   if (bleNeedAdvertise) {
-    bleNeedAdvertise = false;
-    BLEDevice::startAdvertising();                 // be visible again for the next connection
+    bleNeedAdvertise = false;                      // be visible again for the next connection
+#if BLE_USE_NIMBLE
+    if (!BLEDevice::startAdvertising()) bleNeedAdvertise = true;     // not possible yet: again next time
+#else
+    BLEDevice::startAdvertising();
+#endif
   }
 
   FtmsWrite w;
   while (ftmsPop(w)) ftmsHandleWrite(w);
+#if BLE_USE_NIMBLE
+  bleChecks(millis());
+#endif
 
   if (bleConnected && (now - lastBleNotify) >= FTMS_NOTIFY_MS) {
     lastBleNotify = now;
@@ -4112,6 +4221,7 @@ void webLoop(uint32_t now) {
     webWasUp = true;
     MDNS.end();
     if (MDNS.begin(WEB_HOSTNAME)) MDNS.addService("http", "tcp", 80);
+    memLog("bike.local name");
     BikeLog.printf("Web: joined '%s', signal %d dBm. Open http://%s or http://%s.local  (free memory %lu bytes)\n",
                   wifiSsid.c_str(), (int)WiFi.RSSI(), WiFi.localIP().toString().c_str(), WEB_HOSTNAME, (unsigned long)ESP.getFreeHeap());
   } else if (!up && webWasUp) {
@@ -4327,6 +4437,7 @@ void setup() {
   loadBikeProfile();                             // direction, sensor etc. found by the setup wizard
   loadSettings();                                // hard limits etc. from flash (before anything uses them)
   loadCalReport();                               // result of the last calibration started from the setup page
+  memLog("start");
   BikeLog.printf("Firmware: exercise bike %s (motor controller + speed sensor + BLE FTMS + home Wi-Fi web page with live log)\n", FIRMWARE_TAG);
 
   analogReadResolution(12);
@@ -4405,7 +4516,9 @@ void setup() {
   } else if (skipOnce) {
     BikeLog.printf("Wi-Fi: not waiting for '%s' this time. It is tried in the background.\n", wifiSsid.c_str());
     wifiBegin();
+    memLog("Wi-Fi started");
     webServerStart();
+    memLog("web server");
   } else {
     int joined = wifiBootWait();
     if (joined == 0) {
@@ -4415,11 +4528,14 @@ void setup() {
       return;
     }
     if (joined == 2) BikeLog.println("Wi-Fi: skipped. The bike keeps trying in the background.");
+    memLog("Wi-Fi joined");
     webServerStart();
+    memLog("web server");
   }
 #endif
 #if ENABLE_BLE_FTMS
   bleInit();
+  memLog("Bluetooth");
 #else
   BikeLog.println("BLE FTMS is compiled out (ENABLE_BLE_FTMS 0).");
 #endif

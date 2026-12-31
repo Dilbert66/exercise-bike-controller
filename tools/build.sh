@@ -1,6 +1,7 @@
 #!/bin/bash
 # Compiles the sketch and puts the files the install page needs into web/.  Run from anywhere.
-# Needs arduino-cli with the esp32 core installed (the GitHub workflow does that). Extra arguments go to 'compile'.
+# Needs arduino-cli with the esp32 core and the library NimBLE-Arduino installed (the GitHub workflow does that; by hand:
+#   arduino-cli lib install "NimBLE-Arduino@2.6.1"). Extra arguments go to 'compile'.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CLI="${ARDUINO_CLI:-arduino-cli}"

@@ -105,14 +105,22 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   r45 sends the list, the live values and the log from one fixed buffer (`webBuf`), and the page asks one thing at a time,
   retries, and rests while hidden. Web requests also timed out for 9 s and more; r45 is better on the bike, but checked only
   with the app disconnected and one page open: 4 of 4 settings lists complete, answers in 0.02-0.2 s, 24.5 kB free, largest
-  block 13.3 kB. NOT YET CHECKED with the app connected or several browsers open.
+  block 13.3 kB. With the app connected and sending
+  grades, and the page opened from two devices: 24 of 24 requests answered in 0.02-0.9 s, 4 of 4 settings lists complete,
+  16.2-20.6 kB free, largest block 9.2 kB. This is the figure to compare the NimBLE trial with.
 - App ride on r45, 31 December 2026 (log from 785 to 1475 m): up to 96 rpm, all 89 logged app requests answered with success, no
-  faults. The knob part (+20, then +15, +17, +22 %) stayed on top of the grade through several hills. "Make this my normal" does not
-  appear in that log: NOT YET TRIED.
+  faults. The knob part (+20, then +15, +17, +22 %) stayed on top of the grade through several hills. "Make this my normal" was
+  tried afterwards: -2 % saved, target unchanged.
 - Do not build long answers in a String: use `WebText`.
-- r45 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
+- NimBLE-Arduino 2.6.1 is the Bluetooth library since r48 (`BLE_USE_NIMBLE` 0 = the old one). Tried on the bike on 31 December 2026:
+  86-90 kB free with the app connected (r45: 16-21 kB), largest block 78 kB, firmware 1.37 MB instead of 1.87 MB. Speed,
+  cadence, hills and reconnecting worked. Stretches without app messages: the main app had lost its pairing with QZ (owner);
+  the bike had confirmed its replies. The log now shows such gaps and replies that fail ("BLE check").
+- On the next ride all 71 logged grades were refused with "control not permitted": the app had not asked for control (again).
+  r47 takes a grade or resistance as the request. Passes the simulation; not needed on the ride after it, so NOT YET SEEN working on the bike.
+- r48 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
   `tests/stops.inc` and `tests/stopsave.inc` run in PWM mode, as on the bike; r39 fails the first in the
-  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r45 share three failures in `boot`,
+  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r48 share three failures in `boot`,
   `web` and `opts`, not studied; they look like checks written for full-speed mode.
 - Not compiled for ESP32-C3 (and the board does not fit it).
 

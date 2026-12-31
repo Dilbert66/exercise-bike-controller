@@ -2,9 +2,9 @@
 
 Read `docs/NOTES.md` (current state, rules, open issues) and `docs/HISTORY.md` (how it got here) before changing anything.
 
-- Firmware: `exercise_bike_controller/exercise_bike_controller.ino` (the only source), currently r45 (`web/firmware` still holds r38; `tools/build.sh` updates it). Raise `FIRMWARE_TAG` on every release.
+- Firmware: `exercise_bike_controller/exercise_bike_controller.ino` (the only source), currently r48 (`web/firmware` still holds r38; `tools/build.sh` updates it). Raise `FIRMWARE_TAG` on every release.
 - Compile check without hardware: `tests/check.sh`
-- Installer: `tools/build.sh` (needs arduino-cli and Arduino-ESP32 core 3.3.13)
+- Installer: `tools/build.sh` (needs arduino-cli, Arduino-ESP32 core 3.3.13 and the library NimBLE-Arduino 2.6.1; the versions are also in `.github/workflows/build.yml`)
 
 ## Keep these behaviors
 - Safety limits, recalibration, options/password changes, setup start and factory reset need confirmation at the bike.

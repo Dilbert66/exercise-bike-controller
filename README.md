@@ -87,7 +87,9 @@ If it says **"Failed to initialize"**:
 
 To publish your own copy of the install page, see `docs/web-installer.md`.
 
-**Or Arduino IDE:** open `exercise_bike_controller/exercise_bike_controller.ino` and select:
+**Or Arduino IDE:** first install the Bluetooth library: **Tools > Manage Libraries**, search for **NimBLE-Arduino** (by h2zero) and install it (tested version: 2.6.1). The web installer does not need this step.
+
+Then open `exercise_bike_controller/exercise_bike_controller.ino` and select:
 
 - Arduino-ESP32 core 3.x (tested build: 3.3.13)
 - Board: **ESP32 Dev Module**
@@ -198,7 +200,7 @@ Shows what the bike is doing and accepts commands (type `help`). Use **Download*
 |---|---|
 | `exercise_bike_controller/` | Firmware (Arduino sketch) |
 | `web/` | Install page and compiled firmware |
-| `tools/build.sh` | Rebuilds `web/` from the sketch (needs `arduino-cli` and the ESP32 core) |
+| `tools/build.sh` | Rebuilds `web/` from the sketch (needs `arduino-cli`, the ESP32 core and the NimBLE-Arduino library) |
 | `.github/workflows/` | Builds and publishes the install page on GitHub |
 | `hardware/` | KiCad project, Gerbers, schematics, parts list, perfboard wiring, enclosure sketches |
 | `tests/` | Compile check and simulation against stand-in libraries |
@@ -219,4 +221,4 @@ This project, including the firmware, the hardware design files and the document
 
 It is distributed in the hope that it will be useful, but **without any warranty**; without even the implied warranty of merchantability or fitness for a particular purpose. See [COPYING.LESSER](COPYING.LESSER) for the details. It adds permissions to the GNU General Public License, which is in [COPYING](COPYING).
 
-The compiled firmware in `web/firmware/` also contains the Arduino-ESP32 core and its libraries, which have their own licences.
+The compiled firmware in `web/firmware/` also contains the Arduino-ESP32 core and its libraries, and [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) (Apache License 2.0). They have their own licences.

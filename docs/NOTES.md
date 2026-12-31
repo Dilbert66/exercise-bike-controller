@@ -47,11 +47,17 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
 3. Echelon level mapping: needs the wiper voltage at the original console's levels.
 4. r36 (supported ranges and training status over Bluetooth) not yet checked in nRF Connect.
 5. README wants a photo of a finished install.
-6. Speed dropping to 0 while pedalling: fixed in r39 (second pulses now ignored). The fix was tested in simulation and
-   on a short ride (34-55 rpm, clean, capacitor removed) as a separate "r37" made from r36, without the r37 and r38
-   changes listed here. Still to check at 65-90 rpm. The setup wizard's pulse counting still uses the short 30 ms filter.
-7. 31 December, on that same "r37": motor a bit erratic while settling. No motor log yet. Check battery voltage under
-   load, and compare moves (t1500, t900) with pedals still and turning.
+6. The setup wizard's pulse counting still uses the short 30 ms filter (the r39 speed fix does not apply there).
+7. Motor erratic while settling on downward moves; seen in the logs of 31 December (r39, and the r36 copy before it),
+   with the pedals still and turning.
+   - The position reads low while the motor is powered, in both directions: on 3 of 3 upward starts it first fell by
+     about 40-95 counts. So downward moves stop early, the reading rises again, and they end about 35-60 counts short.
+   - An error left near DEADBAND_START (80) lets noise or drift start another move. Worst case: target 1200 hunted for
+     about 5 s between 1171 and 1290. Upward moves are one smooth run, ending about 35-45 counts too high.
+   - Cause not found; probably electrical. To measure, motor stopped and driving down: the sensor's 3.3 V supply, ESP32
+     GND against sensor GND, and battery voltage.
+   - Firmware idea: cut the motor near the target, take a true reading, then decide whether to go on; and do not let
+     one noisy reading start a move.
 
 ## Before ordering or plugging in
 
@@ -72,7 +78,9 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   29 December 2026 that it works well on a real board, installed from the updated
   [install page](https://dilbert66.github.io/exercise-bike-controller/).
 - r39 (r38 plus the speed fix) passes `tests/check.sh` and all simulation scenarios except the expected `jerk` case.
-  Not yet tried on a real board. Run the scenarios one at a time: they share `/tmp/bike_flash.dat`.
+  Run the scenarios one at a time: they share `/tmp/bike_flash.dat`.
+- r39 on the bike, 31 December 2026: a ride mostly at 76-93 rpm (123 pulses, 615 m) had no speed drop-outs or jumps,
+  also while the motor moved. The motor still settles badly on downward moves (open item 7).
 - Not compiled for ESP32-C3 (and the board does not fit it).
 
 ## Not in this folder

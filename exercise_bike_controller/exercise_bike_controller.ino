@@ -384,7 +384,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r38";
+const char*    FIRMWARE_TAG          = "r39";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -616,10 +616,16 @@ void IRAM_ATTR encISR() {
 }
 
 // Wheel speed sensor pulse (interrupt)
+volatile bool countingPulses = false;      // the setup wizard is counting pulses, so it may not yet know how many there are per turn
+
 void IRAM_ATTR onPulse() {
   uint32_t now = micros();
   uint32_t dt  = now - lastPulseUs;                       // unsigned maths: safe across the micros() wrap
-  if (pulseCount > 0 && dt < MIN_PULSE_GAP_US) return;    // bounce / noise
+  // A second pulse soon after a real one (contact bounce as the magnet leaves, or noise) would look like a very short
+  // interval, and the speed would then read 0 until the next pulse. So ignore anything faster than 240 pedal rpm.
+  uint32_t gap = MIN_PULSE_GAP_US;
+  if (!countingPulses && 2500000UL / pulsesPer10Turns > gap) gap = 2500000UL / pulsesPer10Turns;
+  if (pulseCount > 0 && dt < gap) return;                  // bounce / noise
   if (motorOn || (uint32_t)(now - motorOffAtUs) < MOTOR_NOISE_HOLDOFF_US) {
     // The motor is (or has just been) switching: its noise can look like sensor pulses. Accept only a pulse that continues a
     // ride already under way, and only at a believable spacing (not much shorter than the last one).
@@ -3409,7 +3415,7 @@ void wizardStart() {
   wizLight = wizHeavy = -1;
   wizKnob = 0;
   wizPulses = 0;
-  wizPulseBase = -1;
+  wizPulseBase = -1; countingPulses = false;
   wizOldPolarity = POLARITY;
   wizKnobBase = wizMoveBase = currentDetent();
   wizLastUse = millis();
@@ -3422,7 +3428,7 @@ void wizardStart() {
 void wizardEnd() {
   drive(0);
   wizardActive = false;
-  wizPulseBase = -1;
+  wizPulseBase = -1; countingPulses = false;
   int here = readPot();
   if (calibrated) resetControlState(constrain((float)here, (float)potMin, (float)potMax));
 }
@@ -3610,12 +3616,12 @@ void handleWizard() {
     if (d == 0) { sendError("The knob did not register. Turn it a few more clicks clockwise."); return; }
     wizKnob = d > 0 ? 1 : -1; wizMoveBase = currentDetent(); msg = "Knob checked. It now moves the motor in small steps.";
   } else if (a == "pedalstart") {
-    wizPulseBase = (long)pulseCount; wizPulses = 0; msg = "Now pedal exactly 10 full turns, stop, and press 'I have done 10'.";
+    wizPulseBase = (long)pulseCount; countingPulses = true; wizPulses = 0; msg = "Now pedal exactly 10 full turns, stop, and press 'I have done 10'.";
   } else if (a == "pedaldone") {
     if (wizPulseBase < 0) { sendError("Press 'Start counting' first."); return; }
     long n = (long)pulseCount - wizPulseBase;
-    if (n < 5 || n > 600) { wizPulseBase = -1; sendError(String("Counted ") + String(n) + " pulses in 10 turns, which cannot be right. Check the magnet and sensor, then try again."); return; }
-    wizPulses = (int)n; wizPulseBase = -1; msg = "Speed sensor saved.";
+    if (n < 5 || n > 600) { wizPulseBase = -1; countingPulses = false; sendError(String("Counted ") + String(n) + " pulses in 10 turns, which cannot be right. Check the magnet and sensor, then try again."); return; }
+    wizPulses = (int)n; wizPulseBase = -1; countingPulses = false; msg = "Speed sensor saved.";
   } else if (a == "finish") {
     if (webServer.hasArg("dist")) {
       int d = webServer.arg("dist").toInt();

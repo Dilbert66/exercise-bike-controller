@@ -27,3 +27,5 @@ A summary written from the working conversation, not a transcript. Order is appr
 12. **Finding networks (r38).** Every press of "Find networks" started another search, so the list appeared and
     disappeared and the page was slow. Now there is one search at a time with a "Searching" notice, each search is
     shorter, and the bike searches once at start so the setup page opens with the list.
+13. **Speed drop-outs (r39).** A second pulse arriving soon after a real one is now ignored, so the speed no longer
+    drops to 0 while pedalling. This was first made on a copy of r36 and called "r37" there; that is not the r37 above.

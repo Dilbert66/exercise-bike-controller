@@ -127,9 +127,33 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   31 December: motor power 92 was taken over, no restart, no faults, 89 kB free. Result 225 to 2655: the reading fell smoothly to the
   preset limit (200) at a steady speed, so neither a bad reading nor a mechanical stop ended it. An earlier web calibration gave
   200 to 2630; the 379 to 2809 in between must have ended on a stall near 299 (379 minus the margin of 80), cause unknown.
-- r49 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
+- r50 adds "Fine tune" (`/api/tune`, `tests/tune.inc`): both ends set by hand, up to 200 and 3320 with the standard limits. Steps are 75
+  counts, because the motor ignores less than 50 (`DEADBAND`). On the bike, 1 January 2027: started, moved and saved with
+  the button (500 to 2655), no faults. The limit flipped between two values up to about 20 times within 0.2 s: the knob rests at the edge of
+  a click, so one flickering contact counted as a click forward and back.
+- The low end has no mechanical stop (owner, 1 January 2027): the pinion runs on a round gear, so the motor can move past the
+  lightest point. The resistance stays light there and no longer changes. On this bike that starts near 500, so with the 225 found by
+  the calibration about the lowest 11 % of the range did nothing.
+  The calibration cannot see this: it only looks for a stall or the preset limit (200). Open: a better default for new bikes.
+- r52: fine tune sets one end at a time, chosen on the page (owner's wish). Recalibrating keeps a fine-tuned end and finds the other one. With
+  both set by hand, the sweep only goes down to the chosen low end, as a check of motor and sensor. An end is found again after unticking that on
+  the page, the setup wizard or a factory reset (the high end also after a changed travel range). On the bike, 1 January 2027: low end set to 425 and saved,
+  kept by a recalibration, high end found at 2652, no faults. Ends saved by r50 are not marked as fine-tuned: save them once more.
+- r51 counts a click only when the knob is more than half way to the next one. On the bike (with r52), 1 January 2027: no flicker in the log
+  while the knob was turned back and forth. The log samples the target five times a second, so a shorter flip could be missed.
+- r53 improves small moves (`tests/small.inc`). On the bike r52 ended moves of two to six clicks up to 32 off after going up, and one
+  downward move 66 too high. Causes, from the code: in the first 350 ms the braking distance was not used, a short move got at most half
+  of its learned correction, and the dip in the reading could look like "past the target" and reverse the motor (in the simulation, rarely, until
+  the stall fault). Now: full correction once learned, cut 40 before the aim (`STOP_EARLY_CUT`), at least 120 ms of
+  running (`STOP_MIN_RUN_MS`, longer after a try that did not move), no reversing on a dip, and the limit guard ends the move. Simulated with
+  a spring that pulls upward and pushes back after downward moves: misses over 40 fell from 19 % to 6 % of small moves, no faults. On the
+  bike, 1 January 2027 (pedals still): about 30 small moves in the low, middle and high part of the range, each one a single run,
+  27 off at worst (r52: 66), no faults. The stop correction is per direction, not per position: upward moves ended 12 to 27 too high in the low
+  and middle part, but mostly 10 to 20 too low near the high end. That is well inside `DEADBAND` (50), so not worth correcting.
+- After the r49 calibration, 14 moves between 10 and 90 % ended 9.5 counts off on average, 27 at worst (pedals still).
+- r53 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
   `tests/stops.inc` and `tests/stopsave.inc` run in PWM mode, as on the bike; r39 fails the first in the
-  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r49 share three failures in `boot`,
+  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r53 share three failures in `boot`,
   `web` and `opts`, not studied; they look like checks written for full-speed mode.
 - Not compiled for ESP32-C3 (and the board does not fit it).
 

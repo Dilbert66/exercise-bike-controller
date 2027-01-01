@@ -30,6 +30,12 @@ static int driveShift = 0;            // reading error while the motor drives do
 static int driveShiftUp = 0;          // ...and while it drives upward
 static double plantSpeed = 450;       // full-power speed of the motor with momentum (counts/s)
 static double plantCoast = 0.09;      // how slowly it runs down after power-off (s)
+static double plantDead = 80, plantTau = 0.10;   // start-up delay (ms) and how fast it gets up to speed (s)
+static double plantSpring = 0;        // the spring pulls upward: share of the speed it adds going up and takes going down, where it is strongest...
+static bool plantSpringHigh = true;   // ...at the high end (true) or the low end, fading to a third at the other end
+static double plantBack = 0;          // counts the spring pushes the mechanism back up after a downward move, at its strongest
+static double springAt(double p) { double f = std::min(1.0, std::max(0.0, (p - 200) / 2600)); return 1.0 / 3 + 2.0 / 3 * (plantSpringHigh ? f : 1 - f); }
+static double backLeft = 0;
 static int spikeOff = 0;
 static bool inertial = false; static double plantV = 0, driveAge = 0;
 static double plantMin = 120; static bool motorDead = false;
@@ -49,10 +55,12 @@ static void plant(uint32_t ms) {
     bool braking = en && a && b;
     int dd = std::max(g_duty[PIN_ENABLE], std::max(g_duty[PIN_MOTOR_A], g_duty[PIN_MOTOR_B])); double duty = dd > 0 ? dd / 255.0 : 1.0;
     if (dir) driveAge += ms; else driveAge = 0;
-    double want = (dir && (driveAge > 80 || fabs(plantV) > 40)) ? dir * plantSpeed * duty : 0.0;
-    double tau = braking ? 0.035 : (dir ? 0.10 : plantCoast);
+    double want = (dir && (driveAge > plantDead || fabs(plantV) > 40)) ? dir * plantSpeed * duty * (1 + dir * plantSpring * springAt(potPos)) : 0.0;
+    double tau = braking ? 0.035 : (dir ? plantTau : plantCoast * (1 + (plantV > 0 ? 1 : -1) * plantSpring * springAt(potPos)));
     plantV += (want - plantV) * (1 - exp(-(ms / 1000.0) / tau));
     potPos += plantV * ms / 1000.0;
+    if (dir) backLeft = dir < 0 && plantV < -40 ? plantBack * springAt(potPos) : 0;
+    else if (backLeft > 0 && plantV > -60) { double b = std::min(backLeft, plantBack * ms / 150.0); potPos += b; backLeft -= b; }
   }
   if (dir != curDir) { curDir = dir; drivenMs = 0; }
   if (dir && !inertial) { drivenMs += ms; if (drivenMs > 300) if (!motorDead) potPos += dir * (dir > 0 ? speedUp : speedDown) * ms / 1000.0; }

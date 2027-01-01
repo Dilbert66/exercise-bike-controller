@@ -46,3 +46,8 @@ A summary written from the working conversation, not a transcript. Order is appr
     sketch themselves have to install it.
 21. **Calibration on the page (r49).** One confirmation, a countdown, no restart; the motor power is asked first. The top of the page
     shows whether the bike is calibrated, messages stay in view, and a factory reset keeps the motor power.
+22. **Fine tune (r50).** Both ends of the range can be set by hand, with the page, the arrow keys or the knob, and saved with the button.
+23. **Flickering knob (r51).** One flickering contact in the resting knob counted as clicks back and forth; now it does not.
+24. **Fine tune per end (r52).** The low and the high end are set separately, and recalibrating keeps an end set by hand, since the motor can move past the lightest point.
+25. **Small moves (r53).** Moves of a few clicks often ended too high. They now use the full learned stop correction, are cut a little
+    earlier, run for a minimum time and are never reversed by the dip in the reading.

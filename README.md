@@ -156,6 +156,10 @@ At the top of the page: whether the bike is calibrated, its low and high end, an
 
 Recalibrate after changing limits or repairing the resistance mechanism. The page asks for the motor power, then you press the button on the bike **once**. The page counts down 10 seconds (pressing again or turning the knob cancels), then the motor moves for up to a minute. Keep off the bike. The bike does not restart.
 
+**Fine tune** sets the low or the high end by hand, also past what the calibration found, but never past the [safety limits](#safety-limits). Choose the end and press the button on the bike. The motor goes there: move it with the page buttons, the arrow keys or the knob, and press the button again to save it. The other end stays as it is. Recalibrating keeps an end you set this way, unless you untick that on the page.
+
+The calibration cannot feel where the resistance starts to change. On the reference bike the motor can move past the lightest point, where nothing changes any more. If the lowest settings all feel the same, use **Fine tune** to set the low end where it starts to get heavier.
+
 <img src="docs/images/web-recalibrate.png" width="360" alt="Recalibrate">
 
 ### Apps and Bluetooth

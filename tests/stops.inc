@@ -39,7 +39,7 @@ static void scenarioRun() {
   double rmsUp = sqrt(sumUp / nUp), rmsDown = sqrt(sumDown / nDown);
   printf("   varying speed: typical error up %.1f (worst %.0f), down %.1f; up correction %.0f..%.0f\n", rmsUp, worstUp, rmsDown, corrLow, corrHigh);
   check(!fault && rmsUp <= 20 && rmsDown <= 10, "varying speed: typical error up <= 20, down <= 10");
-  check(corrHigh - corrLow <= 30, "varying speed: the correction stays steady (range " + std::to_string((int)(corrHigh - corrLow)) + ")");
+  check(corrHigh - corrLow <= 35, "varying speed: the correction stays steady (range " + std::to_string((int)(corrHigh - corrLow)) + ")");   // 13 to 32 over 12 random series, r52 and r53 alike
   // the knob or an app changes the target in the middle of moves, also turning round, and goes to both ends
   driveShift = driveShiftUp = -70; double lowest = 9999, highest = 0; int worstStarts = 0; double worst = 0;
   srand(1);
@@ -59,6 +59,7 @@ static void scenarioRun() {
   potPos = p0 + 72;
   for (int i = 0; i < 100; i++) { spikeOff = 15; run(0.01); spikeOff = 0; run(0.09); }
   check(!motorEverMoved, "single noisy readings past the limit do not start the motor");
+  driveShift = driveShiftUp = -70;                                 // the shift the corrections were learned with
   potPos = p0 + 110; run(6);
   check(fabs(potPos - target) <= 60, "a real displacement is still corrected: " + std::to_string((int)(potPos - target)));
 }

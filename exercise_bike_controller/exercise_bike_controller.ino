@@ -271,7 +271,7 @@ struct SettingDef {
 enum SettingGroup { GROUP_LIMITS = 0, GROUP_APPS = 1 };   // safety limits (confirmed at the bike) / what the apps are told (no confirmation)
 enum SettingId { SET_HARD_MIN = 0, SET_HARD_MAX = 1, SET_ALLOW_LOW = 2, SET_ALLOW_HIGH = 3,
                  SET_TRAVEL = 4, SET_BLE_RES = 5, SET_BLE_PWR = 6, SET_PWR_A = 7, SET_PWR_B = 8, SET_RES_SET_MAX = 9, SET_RES_REP_MAX = 10, SET_PWR_TABLE = 11, SET_KNOB_GRADE = 12, SET_GRADE_ADJ = 13 };   // order of SETTINGS[]
-enum PendingKind { PEND_LIMITS = 0, PEND_RECAL = 1, PEND_SETUP = 2, PEND_RESET = 3, PEND_OPTS = 4 };                   // what a waiting confirmation is for
+enum PendingKind { PEND_LIMITS = 0, PEND_RECAL = 1, PEND_SETUP = 2, PEND_RESET = 3, PEND_OPTS = 4, PEND_TUNE = 5 };                   // what a waiting confirmation is for
 struct BikeOptions { int ctrl, minUp, minDn, tauUp, tauDn, btn, pwr; String apPass, webPass; bool webOff; };   // the web page options
 
 // One log line per startup step: how much memory it took and what is left. "Lowest" is the least that was ever free.
@@ -334,6 +334,8 @@ const int ALLOWANCE_LOW_DEFAULT  = 170;         // at the LOW end:  low overshoo
 const int ALLOWANCE_HIGH_DEFAULT = 80;          // at the HIGH end: high overshoot ~30-50, so ~30-50 counts of margin
 const int MIN_LIMIT_SPAN = 200;         // the low and high limits must be at least this far apart
 const int LIMIT_STEP = 25;              // pot counts per encoder click when editing limits
+const int TUNE_STEP = 75;               // the same in "Fine tune": clearly more than DEADBAND, so that the motor follows every step
+const int TUNE_BIG_STEP = 200;          // << and >> on the page
 const uint32_t DOUBLE_CLICK_MS = 500;   // two clicks within this = double-click (enters/cancels limit edit)
 
 // PWM-mode calibration speed (ignored in full-speed mode, which always runs at full power)
@@ -408,7 +410,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r49";
+const char*    FIRMWARE_TAG          = "r53";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -563,6 +565,13 @@ bool  holding = false;            // settled inside the deadband (hysteresis, se
 float lastTarget = -1;
 EditMode editMode = EDIT_NONE;   // encoder limit-edit mode
 int   backupMin = 0, backupMax = 0;   // limits to restore if an edit is cancelled
+bool  tuneMode = false;          // "Fine tune" on the web page: a limit edit that may go past the calibrated ends, up to the hard limits
+const int TUNED_LOW = 1, TUNED_HIGH = 2;
+int   tunedEnds = 0;             // which saved ends were set with "Fine tune" (TUNED_LOW + TUNED_HIGH): a recalibration keeps those
+bool  recalKeep = true;          // ...unless the page asked to find the ends again
+int   sweepLowStop = 0;          // a sweep down also stops here (0 = only at the preset limit)
+float tuneBackTo = 0;            // where the resistance was: it returns there afterwards
+uint32_t tuneLastUse = 0;
 
 // full-speed mode
 CtrlState state = ST_IDLE;
@@ -636,6 +645,10 @@ const int      STOP_LEARN_MOVE  = 150;     // only learn from moves at least thi
 const uint32_t STOP_CHECK_MS    = 300;     // the reading is true again this long after the motor stopped...
 const uint32_t STOP_STILL_MS    = 200;     // ...and a move is judged once it has also stood still this long
 const uint32_t STOP_CHECK_MAX_MS = 1500;   // ...but no later than this
+const float    STOP_EARLY_CUT   = 40.0f;   // just after the start the speed is not known yet: cut the motor this far before the corrected aim
+const uint32_t STOP_MIN_RUN_MS  = 120;     // ...but let it run at least this long: a shorter run does not get the mechanism going.
+                                           //   After a try that did not move it, the next one may run this much longer, up to START_BLANK_MS
+const int      STOP_NO_MOVE     = 15;      // counts: less than this is "did not move"
 const int      STOP_EXTRA_MOVES = 1;       // extra corrections allowed for one target if a move ends outside DEADBAND
 float     stopCorr[2] = {0, 0};            // [0] = moving down, [1] = up. Positive: the bike came to rest too high
 int       stopLearned[2] = {0, 0};         // moves learned from so far, same order
@@ -647,6 +660,7 @@ float     moveFromPos = 0;                 // position at rest before the move
 uint32_t  moveCutAt = 0;                   // when the motor was cut (0 = still moving)
 uint32_t  moveStillAt = 0;                 // when it was first seen standing still (0 = not yet)
 int       extraMoves = 0;
+uint32_t  minRunMs = STOP_MIN_RUN_MS;
 float     holdErrAvg = 0;                  // averaged error while settled
 const uint32_t STOP_SAVE_MS     = 5000;    // save this long after the last move learned from
 const float    STOP_SAVE_CHANGE = 5.0f;    // but only a change of at least this much (spares the flash)
@@ -677,6 +691,21 @@ void IRAM_ATTR encISR() {
   uint8_t b = digitalRead(PIN_ENC_B);
   encState = ((encState << 2) | (a << 1) | b) & 0x0F;
   encCount += table[encState];
+}
+
+// Knob position in whole clicks. The knob rests right at the edge of a click, where one flickering contact would count as a
+// click forward and back, many times a second. So a click only counts once the knob is more than half way to the next one,
+// and going back takes just as much.
+int32_t currentDetent() {
+  static int32_t detent = 0;
+  const int32_t need = COUNTS_PER_DETENT / 2 + 1;
+  noInterrupts();
+  const int32_t c = encCount;
+  interrupts();
+  const int32_t off = c - detent * COUNTS_PER_DETENT;
+  if (off >= need)       detent += (off - need) / COUNTS_PER_DETENT + 1;
+  else if (-off >= need) detent -= (-off - need) / COUNTS_PER_DETENT + 1;
+  return detent;
 }
 
 // Wheel speed sensor pulse (interrupt)
@@ -814,6 +843,7 @@ SweepResult sweep(int direction, int &finalValue) {
   const uint32_t t0 = millis();
 
   const int v0 = readPot();                 // where this sweep starts
+  const int lowStop = max(limitLowStop(), sweepLowStop);
   float peakSpeed = 0;                      // fastest movement seen during this sweep (counts/s)
   lastSweepSpeed = 0;
   uint32_t lastSample = t0;
@@ -843,9 +873,9 @@ SweepResult sweep(int direction, int &finalValue) {
       // If the sweep STARTED at/beyond that stop point (e.g. resting at the end of travel), it only counts
       // when the reading moves further toward it, so a sweep that starts there and moves away
       // (or is still in its start-up lag) is never cut short.
-      bool startedLow  = (v0 <= limitLowStop());
+      bool startedLow  = (v0 <= lowStop);
       bool startedHigh = (v0 >= limitHighStop());
-      bool atLow  = (v <= limitLowStop())  && (!startedLow  || v < v0 - START_JUMP_COUNTS);
+      bool atLow  = (v <= lowStop)  && (!startedLow  || v < v0 - START_JUMP_COUNTS);
       bool atHigh = (v >= limitHighStop()) && (!startedHigh || v > v0 + START_JUMP_COUNTS);
       limitSeen = (atLow || atHigh) ? limitSeen + 1 : 0;
       if (limitSeen >= 2) {                  // one dip in the reading (the Wi-Fi radio) must not pass for the end of the travel
@@ -928,6 +958,7 @@ void saveLimits() {
   prefs.putInt("max", potMax);
   prefs.putInt("cmin", calMin);       // calibrated extents
   prefs.putInt("cmax", calMax);
+  prefs.putInt("tuned", tunedEnds);
   prefs.end();
 }
 
@@ -1030,10 +1061,9 @@ void calNotePower() {
   snprintf(calNote + n, sizeof(calNote) - n, " Motor power is set to %d percent: if the motor hums or does not move, raise it when you recalibrate.", motorPowerPct);
 }
 
-// Calibration when the travel is known: find only the START (lowest) end; the far end is start + travelRange, so the motor
-// is never driven toward it. First a short move UP proves that the motor and sensor work (otherwise a motor that does not
-// move at all would look exactly like one that is already at the start).
-bool calibrateFromStart(bool hadCal, int prevMin, int prevMax) {
+// A short move UP proves that the motor and sensor work (otherwise a motor that does not move at all would look exactly like
+// one that is already at the start).
+bool calibrationMotorCheck() {
   int before = readPot();
   if (before < limitHighStop() - TRAVEL_NUDGE - 200) {
     BikeLog.printf("  Moving up %d counts first, to check the motor (from %d)\n", TRAVEL_NUDGE, before);
@@ -1050,6 +1080,49 @@ bool calibrateFromStart(bool hadCal, int prevMin, int prevMax) {
       return false;
     }
   }
+  return true;
+}
+
+// One end was set with "Fine tune": the calibration found both, but that one stays as it was
+bool keepTunedEnd(bool hadCal, int prevMin, int prevMax) {
+  if (!hadCal || !recalKeep) tunedEnds = 0;
+  if (tunedEnds & TUNED_LOW)  calMin = prevMin;
+  if (tunedEnds & TUNED_HIGH) calMax = prevMax;
+  clampExtents();
+  if (calMax - calMin >= MIN_TRAVEL) return true;
+  snprintf(calNote, sizeof(calNote), "With the end you set with Fine tune the range would be too small (%d to %d). Set that end again, or let the bike find both.", calMin, calMax);
+  BikeLog.printf("  Aborting: %s\n", calNote);
+  return false;
+}
+
+// The owner set both ends with "Fine tune": they stay as they are (the calibration cannot feel where the resistance starts to
+// change). Only check that the motor and the sensor work, all the way down to the chosen low end but not past it.
+bool calibrateKeepEnds(int lowEnd, int highEnd) {
+  if (!calibrationMotorCheck()) return false;
+  int from = readPot(), lo = 0;
+  sweepLowStop = lowEnd;
+  SweepResult r = sweepChecked(-1, lo);
+  sweepLowStop = 0;
+  BikeLog.printf("  Fine-tuned low end %d: %s at %d (peak speed about %.0f counts/s)\n", lowEnd, resultName(r), lo, lastSweepSpeed);
+  if (r != SWEEP_LIMIT && from > lowEnd) {
+    snprintf(calNote, sizeof(calNote), "The motor stopped at %d, before the low end you set with Fine tune (%d). Check that nothing blocks it. If the mechanism or the sensor was moved, set the ends again with Fine tune.", lo, lowEnd);
+    calNotePower();
+    BikeLog.println("  Aborting: the fine-tuned low end was not reached.");
+    return false;
+  }
+  calMin = potMin = lowEnd;
+  calMax = potMax = highEnd;
+  clampExtents();
+  clampLimits();
+  calibrated = true;
+  BikeLog.printf("Calibration OK. The fine-tuned ends are kept: %d .. %d\n", potMin, potMax);
+  return true;
+}
+
+// Calibration when the travel is known: find only the START (lowest) end; the far end is start + travelRange, so the motor
+// is never driven toward it.
+bool calibrateFromStart(bool hadCal, int prevMin, int prevMax) {
+  if (!calibrationMotorCheck()) return false;
 
   int from = readPot(), lo = 0;
   SweepResult r = sweepChecked(-1, lo);
@@ -1088,6 +1161,7 @@ bool calibrateFromStart(bool hadCal, int prevMin, int prevMax) {
     snprintf(calWarn, sizeof(calWarn), "Note: the new range (%d to %d) is much smaller than before (%d to %d).", calMin, calMax, prevMin, prevMax);
     BikeLog.println(calWarn);
   }
+  if (!keepTunedEnd(hadCal, prevMin, prevMax)) return false;
   potMin = calMin;
   potMax = calMax;
   saveLimits();
@@ -1152,7 +1226,7 @@ bool calibrate() {
   // Start from inside the preset limits (not at an end stop)
   int startPos = readPot();
   // (with a known travel the bike may already be resting at the start: it moves up first)
-  bool atLowEnd  = (travelRange > 0) ? (startPos < ADC_GUARD) : (startPos < limitLowStop() + 20);
+  bool atLowEnd  = (travelRange > 0 || (tunedEnds == (TUNED_LOW | TUNED_HIGH) && recalKeep)) ? (startPos < ADC_GUARD) : (startPos < limitLowStop() + 20);
   if (atLowEnd || startPos > limitHighStop() - 20) {
     BikeLog.printf("Pot reads %d: outside or at the edge of the preset limits (%d..%d). "
                   "Move the mechanism toward mid-range first, then calibrate.\n",
@@ -1161,6 +1235,7 @@ bool calibrate() {
     return false;
   }
 
+  if (hadCal && tunedEnds == (TUNED_LOW | TUNED_HIGH) && recalKeep) return calibrateKeepEnds(prevMin, prevMax);
   if (travelRange > 0) return calibrateFromStart(hadCal, prevMin, prevMax);
 
   int endA = 0, endB = 0;
@@ -1226,6 +1301,7 @@ bool calibrate() {
              calMin, calMax, prevMin, prevMax);
     BikeLog.println(calWarn);
   }
+  if (!keepTunedEnd(hadCal, prevMin, prevMax)) return false;
   potMin = calMin;                  // a new calibration resets the working limits to the full extents
   potMax = calMax;
   saveLimits();
@@ -1239,6 +1315,7 @@ bool loadCalibration() {
   prefs.begin("motorcal", true);
   bool have = prefs.isKey("min") && prefs.isKey("max");
   bool haveExt = prefs.isKey("cmin") && prefs.isKey("cmax");
+  tunedEnds = have ? (prefs.getInt("tuned", 0) & (TUNED_LOW | TUNED_HIGH)) : 0;
   int rawMin = 0, rawMax = 0, rawCMin = 0, rawCMax = 0;
   if (have) {
     rawMin = prefs.getInt("min");
@@ -1270,6 +1347,13 @@ void printLimits() {
                 potMin, potMax);
 }
 
+// How far the ends may be moved: within the calibrated ends, or (fine tune) as far as the motor may ever go
+int editLowest()  { return tuneMode ? limitLowStop() : calMin; }
+int editHighest() { return tuneMode ? limitHighStop() : calMax; }
+#if ENABLE_WEB
+void tuneEnded(bool saved);
+#endif
+
 void editStart() {
   if (!calibrated) { BikeLog.println("Calibrate first (send 'c')."); return; }
   if (fault)       { BikeLog.println("Clear the fault first."); return; }
@@ -1280,17 +1364,27 @@ void editStart() {
   target = (float)potMin;
   BikeLog.printf("EDIT LOW LIMIT (now %d, allowed %d..%d). Turn the encoder (%d counts/click); the motor follows.\n"
                 "  Click (or 'e') = accept and edit the HIGH limit.  Double-click, hold or 'x' = cancel.\n",
-                potMin, calMin, potMax - MIN_LIMIT_SPAN, LIMIT_STEP);
+                potMin, editLowest(), potMax - MIN_LIMIT_SPAN, tuneMode ? TUNE_STEP : LIMIT_STEP);
 }
 
 void editAdvance() {
+#if ENABLE_WEB
+  if (tuneMode) {                                // fine tune: this one end is saved, in place of the one the calibration found
+    if (editMode == EDIT_LOW) { calMin = potMin; tunedEnds |= TUNED_LOW; }
+    else                      { calMax = potMax; tunedEnds |= TUNED_HIGH; }
+    saveLimits();
+    BikeLog.printf("Fine tune: %s end saved. Range: %d .. %d\n", editMode == EDIT_LOW ? "low" : "high", potMin, potMax);
+    tuneEnded(true);
+    return;
+  }
+#endif
   if (editMode == EDIT_LOW) {
     editMode = EDIT_HIGH;
     holding = false;
     target = (float)potMax;
     BikeLog.printf("EDIT HIGH LIMIT (now %d, allowed %d..%d). Turn the encoder; the motor follows.\n"
                   "  Click (or 'e') = save both limits.  Double-click, hold or 'x' = cancel.\n",
-                  potMax, potMin + MIN_LIMIT_SPAN, calMax);
+                  potMax, potMin + MIN_LIMIT_SPAN, editHighest());
   } else if (editMode == EDIT_HIGH) {
     saveLimits();
     editMode = EDIT_NONE;
@@ -1308,20 +1402,27 @@ void editCancel() {
   target = constrain(target, (float)potMin, (float)potMax);
   holding = false;
   BikeLog.printf("Limit edit cancelled. Limits restored: %d .. %d\n", potMin, potMax);
+#if ENABLE_WEB
+  if (tuneMode) tuneEnded(false);
+#endif
 }
 
-// Encoder clicks while editing change the limit being edited (always inside the preset bounds)
+// Move the limit being edited (always inside the allowed bounds); the motor follows. Returns false if it cannot go further.
+bool moveLimit(int delta) {
+  int& limit = (editMode == EDIT_LOW) ? potMin : potMax;
+  const int before = limit;
+  if (editMode == EDIT_LOW)       potMin = constrain(potMin + delta, editLowest(), potMax - MIN_LIMIT_SPAN);
+  else if (editMode == EDIT_HIGH) potMax = constrain(potMax + delta, potMin + MIN_LIMIT_SPAN, editHighest());
+  else return false;
+  target = (float)limit;
+  tuneLastUse = millis();
+  BikeLog.printf("  %s limit = %d\n", editMode == EDIT_LOW ? "low" : "high", limit);
+  return limit != before;
+}
+
+// Encoder clicks while editing
 void applyLimitClicks(int32_t clicks) {
-  int delta = (int)clicks * LIMIT_STEP * ENC_DIRECTION * (RESISTANCE_RISES_WITH_POT ? 1 : -1);
-  if (editMode == EDIT_LOW) {
-    potMin = constrain(potMin + delta, calMin, potMax - MIN_LIMIT_SPAN);
-    target = (float)potMin;
-    BikeLog.printf("  low limit = %d\n", potMin);
-  } else if (editMode == EDIT_HIGH) {
-    potMax = constrain(potMax + delta, potMin + MIN_LIMIT_SPAN, calMax);
-    target = (float)potMax;
-    BikeLog.printf("  high limit = %d\n", potMax);
-  }
+  moveLimit((int)clicks * (tuneMode ? TUNE_STEP : LIMIT_STEP) * ENC_DIRECTION * (RESISTANCE_RISES_WITH_POT ? 1 : -1));
 }
 
 // ======================================================================
@@ -1400,10 +1501,7 @@ void directionTest(int testPwm) {
 // Control state management
 // ======================================================================
 void resetControlState(float newTarget) {
-  noInterrupts();
-  int32_t c = encCount;
-  interrupts();
-  lastDetent = c / COUNTS_PER_DETENT;      // so the encoder doesn't cause a jump
+  lastDetent = currentDetent();            // so the encoder doesn't cause a jump
 
   target = constrain(newTarget, (float)potMin, (float)potMax);
   velocity = 0;
@@ -1416,8 +1514,15 @@ void resetControlState(float newTarget) {
   drive(0);
 }
 
+#if ENABLE_WEB
+void tuneFault();
+#endif
 void setFault(const char* reason) {
+  const bool tuning = tuneMode;
   if (editMode != EDIT_NONE) editCancel();
+#if ENABLE_WEB
+  if (tuning) tuneFault();
+#endif
   fault = true;
   brake();
   controlReset();
@@ -1635,9 +1740,10 @@ void controlStepPwm(uint32_t now, int posI, float err, bool inHold, float dt) {
 
   int pwm = (int)(out);
 
-  // Hard limit guard: never push outward past the calibrated limits
-  if (out > 0 && posI >= potMax + HARD_MARGIN) { stopMotor(); pwm = 0; }
-  if (out < 0 && posI <= potMin - HARD_MARGIN) { stopMotor(); pwm = 0; }
+  // Hard limit guard: never push outward past the calibrated limits. That ends the move: once the motor is off the reading comes
+  // back a little, and without "holding" the motor would be started again at once, over and over.
+  if (out > 0 && posI >= potMax + HARD_MARGIN) { stopMotor(); pwm = 0; holding = true; }
+  if (out < 0 && posI <= potMin - HARD_MARGIN) { stopMotor(); pwm = 0; holding = true; }
 
   drive(pwm);
   if (pwm != 0 && !wasDriving) driveStartAt = now;
@@ -1666,10 +1772,13 @@ void controlStepPwm(uint32_t now, int posI, float err, bool inHold, float dt) {
   }
 }
 
-// The learned correction for a move that still has 'err' to go. A short move is never changed by more than half its length.
+// The learned correction for a move that still has 'err' to go. Until it is learned, a short move is not changed by more than half
+// its length. After that it gets the full correction: the reading is off by the same amount however short the move is.
+bool stopsLearned(bool up) { return stopLearned[up ? 1 : 0] >= STOP_FAST_MOVES; }
+
 void pwmPickCorr(float err) {
-  float half = fabsf(err) / 2;
-  moveCorr = constrain(stopCorr[err > 0 ? 1 : 0], -half, half);
+  float most = stopsLearned(err > 0) ? STOP_CORR_MAX : fabsf(err) / 2;
+  moveCorr = constrain(stopCorr[err > 0 ? 1 : 0], -most, most);
 }
 
 // A new target, perhaps in the middle of a move
@@ -1718,6 +1827,8 @@ void pwmJudgeMove(uint32_t now, float pos, float err) {
     corr = constrain(moveCorr - err * rate, -STOP_CORR_MAX, STOP_CORR_MAX);
     BikeLog.printf("Move %s ended %+.0f from the target (stop correction now %+.0f).\n", pwmMoveDir > 0 ? "up" : "down", -err, corr);
   }
+  if (fabsf(pos - moveFromPos) >= STOP_NO_MOVE) minRunMs = STOP_MIN_RUN_MS;
+  else if (fabsf(err) > DEADBAND) minRunMs = min(minRunMs + STOP_MIN_RUN_MS, START_BLANK_MS);
   if (fabsf(err) > DEADBAND && extraMoves < STOP_EXTRA_MOVES) { extraMoves++; holding = false; }
   moveFromPos = pos;
 }
@@ -2429,7 +2540,9 @@ bool calibrationCountdown(const char* why) {
 // The result of a calibration in plain words, for the web page
 String calibrationText(bool ok) {
   if (!ok) return String(calNote) + " The calibration was not changed.";
+  if (tunedEnds == (TUNED_LOW | TUNED_HIGH)) return String("The motor and the sensor work. The ends you set with Fine tune are kept: ") + String(calMin) + " and " + String(calMax) + ".";
   String text = String("The bike can now move between ") + String(calMin) + " and " + String(calMax) + ".";
+  if (tunedEnds) text += String(" The ") + (tunedEnds == TUNED_LOW ? "low" : "high") + " end you set with Fine tune was kept.";
   if (calWarn[0]) text += String(" ") + calWarn;
   return text;
 }
@@ -2763,6 +2876,7 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 #bar{position:fixed;left:0;right:0;bottom:0;z-index:9;max-height:60vh;overflow:auto;padding:0 1rem;pointer-events:none}
 #bar .box{max-width:38rem;margin:0 auto .6rem;pointer-events:auto;box-shadow:0 2px 12px rgba(0,0,0,.35)}
 #bar p{margin:.4rem 0}
+[data-t],[data-s]{padding:.7rem .65rem}
 [hidden]{display:none!important}
 </style></head><body><main>
 <h1>Exercise bike</h1>
@@ -2770,12 +2884,26 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 <h2>Calibration</h2>
 <p class="big" id="calstat">...</p>
 <div id="calrep" class="box" hidden></div>
-<p class="help">Teaches the bike how far the resistance motor can travel. Needed once, and again after changing the safety limits or after a repair.</p>
-<button id="recal">Recalibrate...</button>
+<p class="help">Teaches the bike how far the resistance motor can travel. Needed once, and again after changing the safety limits or after a repair. <b>Fine tune</b> lets you set the low or the high end yourself, as far as the safety limits allow.</p>
+<div class="row" id="calbtns"><button id="recal">Recalibrate...</button><button id="tune" class="secondary">Fine tune...</button></div>
+<div id="tuneask" hidden>
+<p>Which end do you want to set? The other one stays as it is.</p>
+<div class="row"><button data-s="low" id="tlow"></button><button data-s="high" id="thigh"></button><button id="tuneno" class="secondary">Close</button></div>
+<p class="help">Then press the button on the bike. The motor goes to that end, and you move it from there.</p>
+</div>
+<div id="tunebox" hidden>
+<p class="big" id="tunetitle"></p>
+<p>Sensor reading now: <b id="tunepot">-</b>. Hard limits: <span id="tunehard"></span>.</p>
+<div class="row"><button data-t="A">&lt;&lt;</button><button data-t="a">&lt; lighter</button><button data-t="b">heavier &gt;</button><button data-t="B">&gt;&gt;</button></div>
+<p class="help">Or turn the knob, or use the left and right arrow keys (with Shift: big steps). Stop if the mechanism strains.</p>
+<p id="tunenext"></p>
+<div class="row" style="margin-top:.6rem"><button data-t="save">Save this end</button><button data-t="cancel" class="secondary">Cancel</button></div>
+</div>
 <div id="calask" hidden>
 <p>1. Nobody on the bike, and hands clear: the motor moves through its whole range.</p>
 <div id="calpwr"><p>2. Check the motor power, 30 to 100 %: <input type="number" id="c_pwr" min="30" max="100"></p>
 <p class="help">Too low and the motor does not move. Too high can strain it if its supply is above 8 V. This is saved as the motor power of the bike.</p></div>
+<p id="calkeep"><label><input type="checkbox" id="c_keep" checked> <span id="calkeept"></span></label></p>
 <div class="row"><button id="calgo">Continue</button><button id="calno" class="secondary">Close</button></div>
 <p class="help" id="recalhelp">Then confirm at the bike. It starts 10 seconds later and takes about a minute.</p>
 </div>
@@ -2887,7 +3015,7 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 </div>
 <script>
 const $=id=>document.getElementById(id);
-let schema=[],lastShown='',lastPot=null,lastState=null,localMsg='',calEnd=0,wizOn=false;
+let schema=[],lastShown='',lastPot=null,lastState=null,localMsg='',calEnd=0,wizOn=false,tuneWas=0,tuneBusy=false;
 const limit=()=>window.AbortSignal&&AbortSignal.timeout?AbortSignal.timeout(15000):undefined;
 async function getJson(url,opts){const r=await fetch(url,opts||{signal:limit()});return r.json();}
 // Messages are shown in a bar at the bottom of the screen, so they are seen wherever the page is scrolled to
@@ -2958,11 +3086,13 @@ async function poll(){
         $('ptitle').textContent='Now press the button on the bike';
         $('ptext').textContent='Press it once to confirm. '+s.secs+' seconds left. Nothing is changed unless you press it.';
       }
+      if(s.kind==='tune')$('ptext').textContent+=' The motor then goes to the '+s.tuneEnd+' end: keep hands clear of the mechanism.';
     }
     if(s.how==='knob'){$('confirmhelp').textContent='Changes to the safety limits must be confirmed by turning the knob on the bike.';$('recalhelp').textContent='Then confirm by turning the knob on the bike. It starts 10 seconds later and takes about a minute.';}
     else{$('confirmhelp').textContent='Changes to the safety limits must be confirmed by pressing the button on the bike.';$('recalhelp').textContent='Then press the button on the bike once to confirm. It starts 10 seconds later and takes about a minute.';}
-    $('save').disabled=s.pending||!schema.length;$('saveApps').disabled=!schema.length;$('recal').disabled=$('calgo').disabled=s.pending||s.calIn>=0;
-    $('calstat').textContent=s.calibrated?('Calibrated. Low end '+s.cal[0]+', high end '+s.cal[1]+'.'):'Not calibrated yet: the resistance motor stays off.';$('calpwr').hidden=s.opt.ctrl!==2;
+    $('save').disabled=s.pending||!schema.length;$('saveApps').disabled=!schema.length;$('recal').disabled=$('calgo').disabled=s.pending||s.calIn>=0;$('tune').disabled=s.pending||s.calIn>=0||!s.calibrated||s.fault;showTune(s);
+    const ends=s.tune?s.cal:s.lim,ft=b=>s.tuned&b?' (fine-tuned)':'';$('calstat').textContent=s.calibrated?('Calibrated. Low end '+ends[0]+ft(1)+', high end '+ends[1]+ft(2)+'.'):'Not calibrated yet: the resistance motor stays off.';$('calpwr').hidden=s.opt.ctrl!==2;
+    $('calkeep').hidden=!s.tuned;$('calkeept').textContent='Keep '+(s.tuned===3?'both ends':s.tuned===1?'the low end':'the high end')+' I set with Fine tune ('+(s.tuned===3?s.cal.join(' and '):s.cal[s.tuned===1?0:1])+'). Untick to let the bike find '+(s.tuned===3?'them':'it')+' again.';
     showOpts(s.opt);$('o_save').hidden=s.wiz.on;$('o_save').disabled=s.pending;
     const w=s.wiz;
     $('wizintro').hidden=w.on;$('wizsteps').hidden=!w.on;
@@ -3025,15 +3155,42 @@ async function saveApps(){
     poll();
   }catch(e){lost();}
 }
+function showTune(s){
+  const on=s.tune>0,low=s.tune===1;
+  $('tunebox').hidden=!on;
+  if(on){
+    $('calask').hidden=$('tuneask').hidden=$('calbtns').hidden=true;
+    $('tunetitle').textContent='Setting the '+(low?'LOW':'HIGH')+' end ('+(low===s.rises?'lightest':'heaviest')+'): '+s.lim[low?0:1];
+    $('tunepot').textContent=s.pot;$('tunehard').textContent=s.hard[0]+' to '+s.hard[1];
+    $('tunenext').textContent=s.opt.btn?'Press the button on the bike to save this end.':'When it is right, press Save this end.';
+    if(!tuneWas)$('recalbox').scrollIntoView({behavior:'smooth'});
+  }else if(tuneWas)$('calbtns').hidden=false;
+  tuneWas=s.tune;
+}
+async function tune(action,end){
+  if(tuneBusy)return;tuneBusy=true;say('');
+  try{
+    const r=await getJson('/api/tune',{method:'POST',body:new URLSearchParams(end?{action:action,end:end}:{action:action})});
+    if(!r.ok)say(r.message);else if(end)closeRecal();
+    await poll();
+  }catch(e){lost();}
+  tuneBusy=false;
+}
+document.querySelectorAll('[data-t]').forEach(b=>b.addEventListener('click',()=>tune(b.dataset.t)));
+document.addEventListener('keydown',e=>{
+  if(!tuneWas||/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)||(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'))return;
+  e.preventDefault();const k=e.key==='ArrowLeft'?'a':'b';tune(e.shiftKey?k.toUpperCase():k);
+});
 function askRecal(){
   if(lastState)$('c_pwr').value=lastState.opt.pwr;
-  $('calask').hidden=false;$('recal').hidden=true;
+  $('c_keep').checked=true;$('calask').hidden=false;$('calbtns').hidden=true;
 }
-function closeRecal(){$('calask').hidden=true;$('recal').hidden=false;}
+function closeRecal(){$('calask').hidden=$('tuneask').hidden=true;$('calbtns').hidden=false;}
 async function recal(){
   const body=new URLSearchParams();
   body.append('action','recal');
   if(!$('calpwr').hidden)body.append('pwr',$('c_pwr').value);
+  if(!$('calkeep').hidden&&!$('c_keep').checked)body.append('keep','0');
   await stage(body);
   if(!localMsg)closeRecal();
 }
@@ -3104,6 +3261,13 @@ async function pollLog(){
 }
 $('save').addEventListener('click',save);
 $('recal').addEventListener('click',askRecal);
+$('tune').addEventListener('click',()=>{
+  const s=lastState;if(!s)return;
+  $('tlow').textContent='Low end ('+(s.rises?'lightest':'heaviest')+')';$('thigh').textContent='High end ('+(s.rises?'heaviest':'lightest')+')';
+  $('tuneask').hidden=false;$('calbtns').hidden=true;
+});
+document.querySelectorAll('[data-s]').forEach(b=>b.addEventListener('click',()=>tune('start',b.dataset.s)));
+$('tuneno').addEventListener('click',closeRecal);
 $('calgo').addEventListener('click',recal);
 $('calno').addEventListener('click',closeRecal);
 $('rok').addEventListener('click',async()=>{say('');try{await getJson('/api/cancel',{method:'POST',body:new URLSearchParams({seen:'1'})});}catch(e){}poll();});
@@ -3223,13 +3387,6 @@ bool isIntString(const String& t) {
 }
 
 void setupTouch() { setupLastActivity = millis(); }
-
-int32_t currentDetent() {
-  noInterrupts();
-  int32_t c = encCount;
-  interrupts();
-  return c / COUNTS_PER_DETENT;
-}
 
 // Which actions on the bike confirm a change. Before setup, the knob also does until a button press shows one is fitted.
 bool confirmByKnob() { return !knobHasButton || (!bikeSetUp && !buttonSeen); }
@@ -3602,6 +3759,7 @@ void expirePendingIfDue() {
 }
 
 extern uint32_t recalAt;
+extern EditMode tuneEnd;
 void recalCancel(const char* where);
 // While a confirmed recalibration counts down, nothing else may be started from the page
 bool refusedForRecal() {
@@ -3631,7 +3789,7 @@ void handleState() {
   j << "{\"pot\":" << String(pot)
     << ",\"pending\":" << (pendingActive ? "true" : "false")
     << ",\"secs\":" << String(secs)
-    << ",\"kind\":\"" << (pendingKind == PEND_RECAL ? "recal" : pendingKind == PEND_SETUP ? "setup" : pendingKind == PEND_RESET ? "reset" : pendingKind == PEND_OPTS ? "opts" : "limits") << "\""
+    << ",\"kind\":\"" << (pendingKind == PEND_RECAL ? "recal" : pendingKind == PEND_SETUP ? "setup" : pendingKind == PEND_RESET ? "reset" : pendingKind == PEND_OPTS ? "opts" : pendingKind == PEND_TUNE ? "tune" : "limits") << "\""
     << ",\"wiz\":{\"on\":" << (wizardActive ? "true" : "false") << ",\"light\":" << String(wizLight) << ",\"heavy\":" << String(wizHeavy)
     << ",\"knob\":" << String(wizKnob) << ",\"pulses\":" << String(wizPulses) << ",\"counting\":" << (wizPulseBase >= 0 ? "true" : "false")
     << ",\"dist\":" << String(distPerTurnCm) << "}"
@@ -3649,6 +3807,11 @@ void handleState() {
     << ",\"calOk\":" << (calReportOk ? "true" : "false")
     << ",\"calibrated\":" << (calibrated ? "true" : "false")
     << ",\"calIn\":" << String(recalWaiting ? (int)((recalAt - now + 999) / 1000) : -1)
+    << ",\"tune\":" << String(!tuneMode ? 0 : editMode == EDIT_LOW ? 1 : 2)
+    << ",\"tuned\":" << String(tunedEnds)
+    << ",\"tuneEnd\":" << (tuneEnd == EDIT_LOW ? "\"low\"" : "\"high\"")
+    << ",\"rises\":" << (RESISTANCE_RISES_WITH_POT ? "true" : "false")
+    << ",\"lim\":[" << String(potMin) << "," << String(potMax) << "],\"hard\":[" << String(limitLowStop()) << "," << String(limitHighStop()) << "]"
     << ",\"cal\":[" << String(calMin) << "," << String(calMax) << "]"
     << ",\"kmh\":" << String(speedMs * 3.6f, 1)
     << ",\"cad\":" << String(cadence, 0)
@@ -3670,6 +3833,85 @@ void handleState() {
   sendWebBuf("application/json", j.used);
 }
 
+// ---- Fine tune: the owner sets one end of the range by moving the motor there ----
+// The end is chosen on the page and the start is confirmed at the bike. The motor goes to that end; the page buttons or the knob
+// move it. A press of the button on the bike saves it. The other end stays as it is.
+const uint32_t TUNE_IDLE_MS = 600000;
+
+EditMode tuneEnd = EDIT_LOW;              // the end that was chosen on the page
+
+void tuneStart() {
+  if (!calibrated || fault) {
+    lastResult = "Fine tune needs a calibrated bike without a fault. Recalibrate first.";
+    lastResultOk = false;
+    return;
+  }
+  if (editMode != EDIT_NONE) editCancel();
+  lastResult = "";
+  tuneBackTo = target;
+  tuneLastUse = millis();
+  tuneMode = true;
+  backupMin = potMin;
+  backupMax = potMax;
+  editMode = tuneEnd;
+  holding = false;
+  target = (float)(tuneEnd == EDIT_LOW ? potMin : potMax);
+  BikeLog.printf("FINE TUNE %s END (now %.0f, hard limits %d..%d). The page buttons or the knob move the motor.\n  A press of the button saves this end.\n",
+                 tuneEnd == EDIT_LOW ? "LOW" : "HIGH", target, editLowest(), editHighest());
+}
+
+// Called when the edit ends, by the page, the button, a fault or the time limit
+void tuneEnded(bool saved) {
+  const bool low = (editMode == EDIT_LOW);               // (only used when it was saved)
+  editMode = EDIT_NONE;
+  tuneMode = false;
+  target = constrain(tuneBackTo, (float)potMin, (float)potMax);
+  holding = false;
+  if (saved) {
+    storeCalReport(true, String(low ? "Low" : "High") + " end fine-tuned by hand. The bike can now move between " + String(calMin) + " and " + String(calMax) + ".");
+    lastResult = String("The ") + (low ? "low" : "high") + " end is saved. The bike now moves between " + String(calMin) + " and " + String(calMax) + ".";
+  } else lastResult = "Fine tune was cancelled. Nothing was changed.";
+  lastResultOk = saved;
+}
+
+void tuneFault() {
+  lastResult = "The motor could not move there, perhaps because the mechanism is at its end. Fine tune has stopped and nothing was changed.";
+  lastResultOk = false;
+}
+
+void handleTune() {
+  setupTouch();
+  if (refusedForRecal()) return;
+  const String a = webServer.arg("action");
+  if (a == "start") {
+    if (wizardActive) { sendError("Setup is running. Finish or cancel it first."); return; }
+    if (editMode != EDIT_NONE) { sendError("The limits are being edited at the bike right now. Finish or cancel that first."); return; }
+    if (!calibrated) { sendError("The bike is not calibrated yet. Recalibrate first."); return; }
+    if (fault) { sendError("The motor has been stopped because of a problem. Clear that first."); return; }
+    const String end = webServer.arg("end");
+    if (end != "low" && end != "high") { sendError("Choose the low end or the high end."); return; }
+    tuneEnd = (end == "low") ? EDIT_LOW : EDIT_HIGH;
+    beginPending(PEND_TUNE);
+    sendJson(200, String("{\"ok\":true,\"message\":\"") + jsonEscape(confirmInstruction().c_str()) + "\"}");
+    return;
+  }
+  if (!tuneMode) { sendError("Fine tune is not running."); return; }
+  tuneLastUse = millis();
+  const int heavier = RESISTANCE_RISES_WITH_POT ? 1 : -1;
+  if (a == "a" || a == "b" || a == "A" || a == "B") {              // lighter: a/A, heavier: b/B, capital = big step
+    const int step = (a == "A" || a == "B") ? TUNE_BIG_STEP : TUNE_STEP;
+    if (!moveLimit((a == "b" || a == "B") ? step * heavier : -step * heavier)) {
+      sendError("It cannot go further: this is the hard limit (see Safety limits), or the two ends would be too close together.");
+      return;
+    }
+  } else if (a == "save") {
+    editAdvance();
+  } else if (a == "cancel") {
+    editCancel();
+  } else { sendError("Unknown request."); return; }
+  sendJson(200, "{\"ok\":true}");
+}
+
 // The page sends the new values; they are checked and then WAIT for the button on the bike.
 void handleStage() {
   setupTouch();
@@ -3683,6 +3925,7 @@ void handleStage() {
       if (power < 30 || power > 100) { sendError("Motor power must be 30 to 100 percent."); return; }
     }
     recalPower = power;
+    recalKeep = webServer.arg("keep") != "0";          // "0": find the ends again instead of keeping the fine-tuned ones
     beginPending(PEND_RECAL);
     BikeLog.println("Web: a recalibration is waiting for confirmation at the bike.");
     sendJson(200, String("{\"ok\":true,\"message\":\"") + jsonEscape(confirmInstruction().c_str()) + "\"}");
@@ -3846,6 +4089,7 @@ void handleCmd() {
   if (line == "c") {                                    // recalibration: only after confirmation at the bike
     if (editMode != EDIT_NONE) { sendError("The limits are being edited at the bike right now. Finish or cancel that first."); return; }
     recalPower = 0;
+    recalKeep = true;
     beginPending(PEND_RECAL);
     BikeLog.println("Web: a recalibration is waiting for confirmation at the bike.");
     sendJson(200, String("{\"ok\":true,\"message\":\"") + jsonEscape(confirmInstruction().c_str()) + "\"}");
@@ -3990,6 +4234,7 @@ const char* wizardFinish() {
   if (newRange) {
     calMin = potMin = lo;
     calMax = potMax = hi;
+    tunedEnds = 0;
     saveLimits();
     resetLag();
   }
@@ -4187,6 +4432,7 @@ void applyPendingSettings() {
   saveSettings();
   pendingActive = false;
 
+  if (travelRange != oldTravel) tunedEnds &= ~TUNED_HIGH;      // a new travel range is meant to set the high end at the next calibration
   bool changed = (softMinBound() != oldLow) || (softMaxBound() != oldHigh) || (travelRange != oldTravel);
   if (calibrated) {                          // keep the stored calibration inside the new limits
     clampExtents();
@@ -4222,7 +4468,7 @@ void runRecalibrationRequest() {
 
   // Check the starting position first, while the page is still connected (nothing moves here)
   int sp = readPot();
-  if (((travelRange > 0) ? (sp < ADC_GUARD) : (sp < limitLowStop() + 20)) || sp > limitHighStop() - 20) {
+  if (((travelRange > 0 || (tunedEnds == (TUNED_LOW | TUNED_HIGH) && recalKeep)) ? (sp < ADC_GUARD) : (sp < limitLowStop() + 20)) || sp > limitHighStop() - 20) {
     lastResult = String("Calibration did not start. The resistance is at the very end of its travel (the sensor reading is ")
                + String(sp) + "). Move it toward the middle first, then try again. Nothing was changed.";
     lastResultOk = false;
@@ -4247,6 +4493,7 @@ void runRecalibrationRequest() {
 
 void recalCancel(const char* where) {
   recalWaiting = false;
+  recalKeep = true;
   digitalWrite(PIN_STATUS_LED, LOW);
   lastDetent = currentDetent();                        // the cancelling turn must not also move the resistance
   swallowPress = digitalRead(PIN_ENC_SW) == LOW;       // and neither must the cancelling press
@@ -4268,6 +4515,7 @@ void recalRun() {
   }
   calibrated = loadCalibration();                      // the previous calibration, for comparison
   const bool ok = calibrate();
+  recalKeep = true;
   const String text = calibrationText(ok);
   if (ok) {
     resetLag();                                        // start learning the start-up lag afresh
@@ -4313,6 +4561,7 @@ void factoryReset();
 void confirmPending() {
   pendingActive = false;
   if (pendingKind == PEND_RECAL) runRecalibrationRequest();
+  else if (pendingKind == PEND_TUNE) tuneStart();
   else if (pendingKind == PEND_SETUP) wizardStart();
   else if (pendingKind == PEND_RESET) factoryReset();
   else if (pendingKind == PEND_OPTS) { applyOptions(pendingOpts); lastResult = restartAt ? "Options saved. The bike is restarting." : "Options saved."; lastResultOk = true; }
@@ -4363,6 +4612,7 @@ void webServerStart() {
     addGuardedRoute("/api/cmd",     HTTP_POST, handleCmd);
     addGuardedRoute("/api/wiz",     HTTP_POST, handleWizard);
     addGuardedRoute("/api/opts",    HTTP_POST, handleOptions);
+    addGuardedRoute("/api/tune",    HTTP_POST, handleTune);
     addGuardedRoute("/log.txt",     HTTP_GET,  handleLogFile);
     webServer.onNotFound([]() { webServer.send(404, "text/plain", "Not found"); });
     webServer.begin();
@@ -4749,9 +4999,7 @@ void setup() {
   if (!knobHasButton || !bikeSetUp) {
     pinMode(PIN_STATUS_LED, OUTPUT);
     digitalWrite(PIN_STATUS_LED, HIGH);
-    noInterrupts();
-    lastDetent = encCount / COUNTS_PER_DETENT;
-    interrupts();
+    lastDetent = currentDetent();
     bootGestureReset();
     bootWindowEnd = millis() + BOOT_GESTURE_MS;
     BikeLog.printf("For %lu s the light is on: turn the knob %d clicks one way, then %d back, to enter setup mode.\n",
@@ -5032,6 +5280,7 @@ void loop() {
 #if ENABLE_WEB
   webLoop(now);                          // the web page (only while the motor is idle). A restart or a confirmation can happen in here
   now = millis();
+  if (tuneMode && now - tuneLastUse > TUNE_IDLE_MS && (int32_t)(now - tuneLastUse) > 0) editCancel();      // forgotten
   if (recalStep(now)) return;            // a recalibration is counting down: the motor stays off, a press or a turn cancels
 #endif
 
@@ -5138,7 +5387,7 @@ void loop() {
 #if ENABLE_WEB
     wizardKnobStep();
 #endif
-    noInterrupts(); int32_t wc = encCount; interrupts(); lastDetent = wc / COUNTS_PER_DETENT;
+    lastDetent = currentDetent();
     return;
   }
 
@@ -5146,10 +5395,7 @@ void loop() {
   if (!calibrated) { drive(0); return; }
 
   // ---- Encoder -> target ----
-  noInterrupts();
-  int32_t c = encCount;
-  interrupts();
-  int32_t detent = c / COUNTS_PER_DETENT;
+  const int32_t detent = currentDetent();
   if (detent != lastDetent) {
 #if ENABLE_WEB
     if (pendingActive && confirmByKnob()) {
@@ -5219,9 +5465,17 @@ void loop() {
   const bool quiet = (controlMode == CONTROL_FULLSPEED) ? (state == ST_IDLE) : true;
   // PWM mode: the position reading can shift while the motor is driven (electrical noise on the sensor wiring), far enough
   // to look as if the target had been reached. So a move that has only just started is not ended merely because the
-  // reading is inside DEADBAND; it ends if the reading gets clearly past the target, or after START_BLANK_MS.
-  if (controlMode == CONTROL_PWM && wasDriving && (now - driveStartAt) < START_BLANK_MS && err * lastIntended > -DEADBAND / 2) {
-    inHold = false;
+  // reading is inside DEADBAND; it ends if the reading gets clearly past the target, or after START_BLANK_MS. Once the
+  // stop correction is learned the aim allows for that shift, so the move ends a little before the aim: the motor runs on.
+  if (controlMode == CONTROL_PWM && wasDriving && (now - driveStartAt) < START_BLANK_MS) {
+    const float left = err * lastIntended;                         // still to go, in the direction of the drive
+    const bool ahead = (target - moveFromPos) * lastIntended > 0;  // false: the target was moved back behind the start
+    const bool learned = stopsLearned(lastIntended > 0);
+    if (left > (learned ? STOP_EARLY_CUT : -DEADBAND / 2.0f) || (learned && ahead && (now - driveStartAt) < minRunMs)) {
+      inHold = false;
+      if (left <= 0 && ahead) err = (float)lastIntended;           // the reading dipped past the aim: keep going, don't reverse
+    }
+    else if (ahead) inHold = true;       // past the aim on a move that was meant to go this way: stop, don't reverse
   }
   holding = inHold && quiet;
 

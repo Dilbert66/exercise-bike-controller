@@ -66,12 +66,12 @@ Before connecting anything:
 On the board:
 
 - **J1**: the bike's 9-pin plug. **J2**: the knob.
-- **J3**: lid button (optional). **J4**: lid LED (optional; pin 1 is +). Leave D6 off if you use J4.
+- **J3**: lid button. You need it if the board is in a closed box: the button confirms changes, starts calibration, clears faults and opens the Wi-Fi setup. **J4**: lid LED (optional; pin 1 is +). Leave D6 off if you use J4.
 - **JP1**: jumper **off** puts a 12 ohm resistor (R9) in series with the motor, limiting its current. Jumper **on** bypasses it. Start with it off.
 
 **Motor power must match this jumper.** The firmware starts at 40 %, which is likely too low to move the motor on this board, especially with JP1 off. After first start, press **Recalibrate** on the web page: it asks for the motor power first. As untested starting points: about **80 %** with JP1 off, or **55 %** with JP1 on. Do not use the JP1-off figure with JP1 on.
 
-**Before ordering boards,** do the fit checks in `hardware/kicad/README.txt` (ESP32 row spacing, connector, fuse and capacitor sizes).
+**Before ordering boards,** do the fit checks in `hardware/kicad/README.txt` (ESP32 row spacing, connector, fuse, capacitor and 5 V converter sizes).
 
 ## 1. Install the firmware
 

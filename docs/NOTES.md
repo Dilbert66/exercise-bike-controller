@@ -41,8 +41,10 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
 
 - J1 (Molex SL 9-pin 0705430008): 1,2 9 V AC; 3 speed; 4 GND; 5 3V3; 6 pot wiper; 7 pot GND; 8 motor OUT2; 9 motor OUT1
 - J2 (JST-XH 3-pin, knob): 1 GPIO19; 2 GND; 3 GPIO18
-- J3 lid button (parallel to SW1); J4 lid LED (parallel to D6; pin 1 +)
+- J3 lid button (parallel to SW1; needed in a closed box); J4 lid LED (parallel to D6; pin 1 +)
 - JP1: on = bypass R9; off = 12 ohm in series with the motor
+- Test points (rev E): TP1 position signal at GPIO34, TP2 ground next to it, TP3 3.3 V, TP4 motor supply (VMOT)
+- R10, R11 (rev E): 10k from the two knob signals to 3.3 V, on the connector side of R6 and R7
 
 ## Power and motor
 
@@ -100,7 +102,9 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
 
 ## Verification status
 
-- Board: design rule check had 0 unconnected pads and 0 footprint errors (35 library-configuration warnings). Never built.
+- Board rev E (1 January 2027: R10, R11, TP1 to TP4): electrical rules 0 errors; design rules 0 unconnected pads, 0 differences from the
+  schematic, and only 30 warnings that footprints differ from the KiCad 10 library copies. Never built. The perfboard drawing is still the
+  rev D circuit, without these parts; it works without them.
 - Firmware: `tests/check.sh` passes its 7 option combinations against stand-in libraries. This is not a real
   ESP32 build. The simulation scenarios in `tests/` were not re-run for this hand-off, and one `jerk` case is
   expected to fail (its target is beyond the 3400 limit). Run them from inside `tests/` with `build.sh`.

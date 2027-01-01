@@ -40,7 +40,7 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
 ## Connectors
 
 - J1 (Molex SL 9-pin 0705430008): 1,2 9 V AC; 3 speed; 4 GND; 5 3V3; 6 pot wiper; 7 pot GND; 8 motor OUT2; 9 motor OUT1
-- J2 (JST-XH 3-pin, knob): 1 GPIO19; 2 GND; 3 GPIO18
+- J2 (JST-XH 3-pin, knob): 1 GPIO19; 2 GND; 3 GPIO18. Its grooves face the board edge, so pin 1 is the end nearest J1
 - J3 lid button (parallel to SW1; needed in a closed box); J4 lid LED (parallel to D6; pin 1 +)
 - JP1: on = bypass R9; off = 12 ohm in series with the motor
 - Test points (rev E): TP1 position signal at GPIO34, TP2 ground next to it, TP3 3.3 V, TP4 motor supply (VMOT)

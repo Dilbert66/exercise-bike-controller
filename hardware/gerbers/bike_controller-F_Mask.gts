@@ -1,12 +1,12 @@
 %TF.GenerationSoftware,KiCad,Pcbnew,10.0.9*%
-%TF.CreationDate,2027-01-01T09:49:13-05:00*%
+%TF.CreationDate,2027-01-01T13:30:39-05:00*%
 %TF.ProjectId,bike_controller,62696b65-5f63-46f6-9e74-726f6c6c6572,rev?*%
 %TF.SameCoordinates,Original*%
 %TF.FileFunction,Soldermask,Top*%
 %TF.FilePolarity,Negative*%
 %FSLAX46Y46*%
 G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
-G04 Created by KiCad (PCBNEW 10.0.9) date 2027-01-01 09:49:13*
+G04 Created by KiCad (PCBNEW 10.0.9) date 2027-01-01 13:30:39*
 %MOMM*%
 %LPD*%
 G01*
@@ -29,7 +29,7 @@ G04 Aperture macros list*
 20,1,$1+$1,$6,$7,$8,$9,0*
 20,1,$1+$1,$8,$9,$2,$3,0*%
 G04 Aperture macros list end*
-%ADD10RoundRect,0.250000X-0.600000X-0.725000X0.600000X-0.725000X0.600000X0.725000X-0.600000X0.725000X0*%
+%ADD10RoundRect,0.250000X0.600000X0.725000X-0.600000X0.725000X-0.600000X-0.725000X0.600000X-0.725000X0*%
 %ADD11O,1.700000X1.950000*%
 %ADD12C,3.200000*%
 %ADD13C,1.600000*%
@@ -55,10 +55,10 @@ G04 Aperture macros list end*
 G04 APERTURE END LIST*
 D10*
 %TO.C,J2*%
-X28000000Y-75000000D03*
+X35000000Y-75000000D03*
 D11*
-X30500000Y-75000000D03*
-X33000000Y-75000000D03*
+X32500000Y-75000000D03*
+X30000000Y-75000000D03*
 %TD*%
 D12*
 %TO.C,H1*%

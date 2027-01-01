@@ -69,7 +69,7 @@ On the board:
 - **J3**: lid button (optional). **J4**: lid LED (optional; pin 1 is +). Leave D6 off if you use J4.
 - **JP1**: jumper **off** puts a 12 ohm resistor (R9) in series with the motor, limiting its current. Jumper **on** bypasses it. Start with it off.
 
-**Motor power must match this jumper.** The firmware starts at 40 %, which is likely too low to move the motor on this board, especially with JP1 off. After first start, raise **Motor power** (see below). As untested starting points: about **80 %** with JP1 off, or **55 %** with JP1 on. Do not use the JP1-off figure with JP1 on.
+**Motor power must match this jumper.** The firmware starts at 40 %, which is likely too low to move the motor on this board, especially with JP1 off. After first start, press **Recalibrate** on the web page: it asks for the motor power first. As untested starting points: about **80 %** with JP1 off, or **55 %** with JP1 on. Do not use the JP1-off figure with JP1 on.
 
 **Before ordering boards,** do the fit checks in `hardware/kicad/README.txt` (ESP32 row spacing, connector, fuse and capacitor sizes).
 
@@ -113,7 +113,7 @@ Then open `exercise_bike_controller/exercise_bike_controller.ino` and select:
 5. Choose your home network (2.4 GHz only), enter the password, press **Connect and save**, then **Finish and restart the bike**.
 6. Back on your home Wi-Fi, open **http://bike.local** (or the address the setup page showed).
 7. **Change both passwords** under *Button and passwords*.
-8. **Set the motor power** under *Button and passwords > Advanced* (see the JP1 note above), save, then **Recalibrate**. It is normal for the first calibration to fail if the motor could not move.
+8. Press **Recalibrate** at the top of the page, **set the motor power** it asks for (see the JP1 note above) and press the button on the bike **once**. It is normal for the first calibration (step 2) to fail if the motor could not move.
 
 No Wi-Fi? Choose **Bluetooth only, do not ask again**.
 
@@ -134,7 +134,7 @@ No Wi-Fi? Choose **Bluetooth only, do not ask again**.
 
 *The screenshots show the real pages with sample values.*
 
-Anything that could move the motor unexpectedly or change the safety limits has to be **confirmed with the button on the bike**.
+Anything that could move the motor unexpectedly or change the safety limits has to be **confirmed with the button on the bike**. Messages appear in a bar at the bottom of the screen, wherever you have scrolled to.
 
 <img src="docs/images/web-confirm.png" width="360" alt="Confirmation request">
 
@@ -150,9 +150,11 @@ How far the motor may travel. The sensor reading is in "counts" from 0 to 4095. 
 
 <img src="docs/images/web-limits.png" width="360" alt="Safety limits">
 
-### Recalibrate
+### Calibration
 
-Use after changing limits or repairing the resistance mechanism. The bike restarts, warns for 10 seconds, then moves. Keep off the bike.
+At the top of the page: whether the bike is calibrated, its low and high end, and the last result.
+
+Recalibrate after changing limits or repairing the resistance mechanism. The page asks for the motor power, then you press the button on the bike **once**. The page counts down 10 seconds (pressing again or turning the knob cancels), then the motor moves for up to a minute. Keep off the bike. The bike does not restart.
 
 <img src="docs/images/web-recalibrate.png" width="360" alt="Recalibrate">
 
@@ -170,9 +172,11 @@ During such a ride the page shows both parts, for example *app 22 % + knob 5 % =
 
 <img src="docs/images/web-options.png" width="360" alt="Options and motor tuning">
 
-### First-time setup (only for a different bike)
+### First-time setup and factory reset
 
-A bike like the reference one does not need this. Use it if your motor, sensor, knob or magnets differ.
+At the bottom of the page. **Factory reset** erases the setup, the limits and the calibration. It keeps the Wi-Fi details and the motor power.
+
+First-time setup is only for a different bike: a bike like the reference one does not need it. Use it if your motor, sensor, knob or magnets differ.
 
 <img src="docs/images/web-wizard.png" width="360" alt="Setup wizard">
 
@@ -186,9 +190,9 @@ Shows what the bike is doing and accepts commands (type `help`). Use **Download*
 
 | Problem | Try |
 |---|---|
-| Motor hums or does not move | Check JP1 and the wiring. Raise **Motor power** by 5 to 10 at a time under *Advanced*, then recalibrate. With JP1 off the motor gets less power. |
+| Motor hums or does not move | Check JP1 and the wiring. Press **Recalibrate** and raise the motor power it asks for by 5 to 10 at a time. With JP1 off the motor gets less power. |
 | Motor is fast, hot or overshoots | Lower **Motor power**, or raise **Braking** |
-| Calibration stops short | Read the message under *Recalibrate*. See *Travel range* and *Highest safe position*. |
+| Calibration stops short | Read the message under *Calibration*. See *Travel range* and *Highest safe position*. |
 | Motor stopped with a fault | Press the button once. Check the log before riding. |
 | No speed or cadence | Check the magnet position and the gap to the sensor |
 | `bike.local` does not open | Use the IP address (your router lists it) |

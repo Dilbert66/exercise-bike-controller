@@ -3,7 +3,6 @@ static void scenarioRun() {
   if (g_scenario == "webcmd") { scenarioRun2(); return; }
   const std::string sc = g_scenario;
   if (sc == "web") {
-    if (g_stage > 0) { check(flashHas("calReq"), "after the restart the calibration request is stored for the boot"); return; }
     saveCredsInFlash(); g_routerUp = true;
     boot(); run(2);
     check(webOn && WiFi.status() == WL_CONNECTED, "normal mode, joined");
@@ -38,7 +37,7 @@ static void scenarioRun() {
     std::string st = http("POST", "/api/stage", {{"action", "recal"}});
     check(pendingActive && contains(st, "\"ok\":true"), "recalibration request waits for the bike");
     g_in[PIN_ENC_SW] = 0; run(1.0); g_in[PIN_ENC_SW] = 1; run(0.7);   // long press
-    check(pendingActive, "long press does not confirm");
+    check(BUTTON_SHORTCUTS ? pendingActive : recalWaiting, "a long press: only with the button shortcuts on does it not confirm");
     http("POST", "/api/cancel");
     check(!pendingActive, "cancel from the page works");
     http("POST", "/api/stage", {{"action", "recal"}});
@@ -46,9 +45,7 @@ static void scenarioRun() {
     check(!pendingActive, "unconfirmed request expires after 60 s");
     http("POST", "/api/stage", {{"action", "recal"}});
     click();
-    check(!pendingActive && flashHas("calReq"), "single click confirms: calibration flag set");
-    run(3);
-    check(false, "should restart for calibration");
+    check(!pendingActive && recalWaiting, "single click confirms: the calibration counts down (more in recal.inc)");
   }
 }
 static void scenarioRun2() {

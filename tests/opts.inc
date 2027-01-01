@@ -54,6 +54,6 @@ static void scenarioRun() {
     check(false, "factory reset should restart");
   } else {
     g_routerUp = true; boot(); run(2);
-    check(controlMode == CONTROL_FULLSPEED && knobHasButton && !bikeSetUp && MIN_PWM_UP == 220 && motorPowerPct == 40, "factory reset restores the built-in values");
+    check(controlMode == CONTROL_FULLSPEED && knobHasButton && !bikeSetUp && MIN_PWM_UP == 220 && motorPowerPct == 55, "factory reset restores the built-in values, and keeps the motor power");
   }
 }

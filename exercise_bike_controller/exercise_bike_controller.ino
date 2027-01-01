@@ -87,7 +87,7 @@
  *   The page also sets button yes/no and the two passwords, and under 'Advanced' the control mode, motor power and braking.
  *   Forgotten passwords: hold the button 10 s while switching on, or send 'passreset' on the serial monitor.
  *   The motor direction, resistance direction, safety limits and speed sensor values are stored on the board; the
- *   constants in this file are only the starting values. 'Factory reset' on the page erases them (Wi-Fi is kept).
+ *   constants in this file are only the starting values. 'Factory reset' on the page erases them (Wi-Fi and motor power are kept).
  *
  *  HOME WI-FI AND THE WEB PAGE (ENABLE_WEB 1)
  *   Normal use: the bike joins the home Wi-Fi saved in it and serves a page at http://bike.local (or the address
@@ -95,7 +95,8 @@
  *   a live LOG of everything the serial monitor shows (with a download button). Bluetooth keeps working at the same
  *   time. The page is only served while the motor is idle, so a slow phone can never hold up the motor control.
  *   Changes to the safety limits and recalibration are only done after they are confirmed AT THE BIKE.
- *   Recalibrating restarts the bike; the calibration runs right after the restart, before any radio is started.
+ *   Recalibrating: after the confirmation the bike warns for 10 seconds, then calibrates (no restart). It answers no web
+ *   requests while the motor moves.
  *   WEB_PAGE_PASSWORD (empty by default) can protect the page with a password (user name: bike).
  *
  *  SETUP MODE (only the home Wi-Fi is entered here)
@@ -407,7 +408,7 @@ const uint32_t HOST_REPORT_MS        = 500;      // report interval in 'host on'
 // ----------------------------------------------------------------------
 // Bluetooth FTMS (exercise bike)
 // ----------------------------------------------------------------------
-const char*    FIRMWARE_TAG          = "r48";
+const char*    FIRMWARE_TAG          = "r49";
 const char*    BLE_DEVICE_NAME       = "ESP32 Bike";   // the name apps will show
 const float    WHEEL_REVS_PER_CRANK_REV = 1.0f;  // cadence = sensor rpm / this. THIS BIKE: the magnet is on the crank, so the sensor already counts pedal turns: leave at 1.0.
                                                  //   (Only if the magnet were on a part that turns faster than the pedals, e.g. a flywheel, would this be larger.)
@@ -606,6 +607,9 @@ float    lastSweepSpeed = 0;             // peak speed of the most recent sweep 
 String   calReportText = "";             // result of the last calibration started from the setup page (kept in flash)
 bool     calReportOk = true;
 bool     calReportFresh = false;         // not yet signalled with the light since it was made
+int      recalPower = 0;                 // motor power to use (and save) for the recalibration, 0 = no change
+bool     recalWaiting = false;           // a confirmed recalibration is counting down (see recalStep())
+bool     swallowPress = false;           // this button press was already used (to cancel): ignore it until it is released
 char     calNote[360] = "";              // plain-language reason when a calibration does not finish
 char     calWarn[240] = "";              // plain-language warning when a calibration finished but looks odd
 uint32_t  runWinStart = 0;
@@ -815,6 +819,7 @@ SweepResult sweep(int direction, int &finalValue) {
   uint32_t lastSample = t0;
   int      winMin = v0, winMax = v0;        // pot range seen in the current stall window
   uint32_t stallWinStart = t0;
+  int      limitSeen = 0;                   // samples in a row at a preset limit
 
   BikeLog.printf("  Sweep %s: start pot=%d\n", dir > 0 ? "A" : "B", v0);
 
@@ -842,7 +847,8 @@ SweepResult sweep(int direction, int &finalValue) {
       bool startedHigh = (v0 >= limitHighStop());
       bool atLow  = (v <= limitLowStop())  && (!startedLow  || v < v0 - START_JUMP_COUNTS);
       bool atHigh = (v >= limitHighStop()) && (!startedHigh || v > v0 + START_JUMP_COUNTS);
-      if (atLow || atHigh) {
+      limitSeen = (atLow || atHigh) ? limitSeen + 1 : 0;
+      if (limitSeen >= 2) {                  // one dip in the reading (the Wi-Fi radio) must not pass for the end of the travel
         brake();
         delay(150);                      // let the mechanism come to rest before measuring
         finalValue = readPot();
@@ -1017,6 +1023,13 @@ void resetLag() {
   savedLagDown = 0;
 }
 
+// The motor did not (really) move: too little motor power is a likely cause, so say how much is set
+void calNotePower() {
+  if (controlMode != CONTROL_PWM || motorPowerPct >= 100) return;
+  const size_t n = strlen(calNote);
+  snprintf(calNote + n, sizeof(calNote) - n, " Motor power is set to %d percent: if the motor hums or does not move, raise it when you recalibrate.", motorPowerPct);
+}
+
 // Calibration when the travel is known: find only the START (lowest) end; the far end is start + travelRange, so the motor
 // is never driven toward it. First a short move UP proves that the motor and sensor work (otherwise a motor that does not
 // move at all would look exactly like one that is already at the start).
@@ -1033,6 +1046,7 @@ bool calibrateFromStart(bool hadCal, int prevMin, int prevMax) {
     if (readPot() - before < TRAVEL_MIN_MOVE) {
       BikeLog.printf("  Aborting: the reading went from %d to %d when it should have risen. Check motor power, wiring and POLARITY.\n", before, readPot());
       snprintf(calNote, sizeof(calNote), "The motor did not move the sensor the expected way (from %d to %d). Check the motor power, the wiring and the sensor.", before, readPot());
+      calNotePower();
       return false;
     }
   }
@@ -1048,6 +1062,7 @@ bool calibrateFromStart(bool hadCal, int prevMin, int prevMax) {
   if (from - lo < TRAVEL_MIN_MOVE || (r == SWEEP_STALLED && from - lo > 600 && lastSweepSpeed > 5.0f && lastSweepSpeed < MIN_SWEEP_SPEED)) {
     BikeLog.printf("  Aborting: the motor moved too little or too slowly toward the start (%d to %d).\n", from, lo);
     snprintf(calNote, sizeof(calNote), "The motor moved too little or too slowly toward the start (%d to %d). Check the motor power and wiring.", from, lo);
+    calNotePower();
     return false;
   }
   if (r == SWEEP_LIMIT)
@@ -1196,6 +1211,7 @@ bool calibrate() {
     BikeLog.printf("  Aborting: travel too small (%d..%d). Check pot wiring / motor power, and start the "
                   "calibration from mid-range.\n", lo, hi);
     snprintf(calNote, sizeof(calNote), "The motor only moved the sensor from %d to %d. Check the sensor wiring and the motor power.", lo, hi);
+    calNotePower();
     return false;
   }
 
@@ -2389,15 +2405,6 @@ void signalCalReport() {
 #endif
 
 #if ENABLE_WEB
-// ---- a recalibration requested from the setup page runs here, at the start of a normal session ----
-bool bootCalibrationRequested() {
-  prefs.begin("bikecfg", false);
-  int flag = prefs.getInt("calReq", 0);
-  if (flag) prefs.remove("calReq");                    // ask only once, even if something goes wrong
-  prefs.end();
-  return flag != 0;
-}
-
 // Ten seconds of warning before the motor moves. The light blinks fast. Press the button (or turn the knob) to cancel.
 bool calibrationCountdown(const char* why) {
   const char* how = knobHasButton ? "press the button" : "turn the knob";
@@ -2419,27 +2426,37 @@ bool calibrationCountdown(const char* why) {
   return true;
 }
 
-void runBootCalibration() {
-  calibrated = loadCalibration();                      // the previous calibration, for comparison
-  bool ok = calibrate();
-  String text;
-  if (ok) {
-    text = String("The bike can now move between ") + String(calMin) + " and " + String(calMax) + ".";
-    if (calWarn[0]) text += String(" ") + calWarn;
-    resetControlState((potMin + potMax) / 2.0f);
-    resetLag();                                        // start learning the start-up lag afresh
-    bootCalMoveToMid = true;
-  } else {
-    text = String(calNote) + " Nothing was changed.";
-    calibrated = loadCalibration();                    // keep working with the previous calibration, if there was one
-    if (calibrated) resetControlState(readPot());
-  }
+// The result of a calibration in plain words, for the web page
+String calibrationText(bool ok) {
+  if (!ok) return String(calNote) + " The calibration was not changed.";
+  String text = String("The bike can now move between ") + String(calMin) + " and " + String(calMax) + ".";
+  if (calWarn[0]) text += String(" ") + calWarn;
+  return text;
+}
+
+// Shown on the page now and after later restarts
+void storeCalReport(bool ok, const String& text) {
   saveCalReport(ok, text);
   prefs.begin("bikecfg", false);
   prefs.putInt("calFresh", 0);                         // signalled right now, not again at the next start
   prefs.end();
   calReportText = text;
   calReportOk = ok;
+}
+
+void runBootCalibration() {
+  calibrated = loadCalibration();                      // the previous calibration, for comparison
+  bool ok = calibrate();
+  const String text = calibrationText(ok);
+  if (ok) {
+    resetControlState((potMin + potMax) / 2.0f);
+    resetLag();                                        // start learning the start-up lag afresh
+    bootCalMoveToMid = true;
+  } else {
+    calibrated = loadCalibration();                    // keep working with the previous calibration, if there was one
+    if (calibrated) resetControlState(readPot());
+  }
+  storeCalReport(ok, text);
   calReportFresh = true;
   signalCalReport();
 }
@@ -2743,41 +2760,29 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 .warn{background:#fff4d6;border:2px solid #e5a800}
 .ok{background:#e3f6e6;border:2px solid #2e9d4a}
 .bad{background:#fde7e7;border:2px solid #d33}
+#bar{position:fixed;left:0;right:0;bottom:0;z-index:9;max-height:60vh;overflow:auto;padding:0 1rem;pointer-events:none}
+#bar .box{max-width:38rem;margin:0 auto .6rem;pointer-events:auto;box-shadow:0 2px 12px rgba(0,0,0,.35)}
+#bar p{margin:.4rem 0}
 [hidden]{display:none!important}
 </style></head><body><main>
 <h1>Exercise bike</h1>
-<div id="conn" class="box bad" hidden>Lost connection to the bike. It may be restarting, or busy moving the motor. This page reconnects by itself.</div>
-<div id="fault" class="box bad" hidden></div>
-<div id="result" class="box" hidden></div>
-<div id="pending" class="box warn" hidden>
-<div class="big" id="ptitle"></div>
-<p id="ptext"></p>
-<button id="cancel" class="secondary">Cancel</button>
-</div>
-<div id="wizbox" class="box">
-<h2>First-time setup</h2>
-<div id="wizintro">
-<p class="help"><b>Optional.</b> A standard bike calibrates itself on its first start and needs no setup. Run this only if your motor, sensor, knob or magnets differ. Nobody should be on the bike. You confirm at the bike before anything moves.</p>
-<div class="row"><button id="wizstart">Start setup</button><button id="wizreset">Factory reset...</button></div>
-</div>
-<div id="wizsteps" hidden>
-<p><b>1. Position sensor.</b> It reads <b id="wizpot">-</b>. It should be between 150 and 3800 and change when the motor moves.</p>
-<p><b>2. Knob.</b> Press Start, turn the knob a few clicks clockwise, then press 'I turned it'. After that the knob moves the motor in small steps.</p>
-<div class="row"><button data-w="knobstart">Start</button><button data-w="knobdone">I turned it</button><span id="wizknob">not checked</span></div>
-<p><b>3. Heaviest position</b> (leave 3 and 4 to keep the standard range). Get close with the buttons, then fine tune with the knob (clockwise = heavier on a standard bike). Stop a little short of where the mechanism hits its stop, and save.</p>
-<div class="row"><button data-w="A">&lt;&lt; big</button><button data-w="a">&lt; small</button><button data-w="b">small &gt;</button><button data-w="B">big &gt;&gt;</button></div>
-<div class="row"><button data-w="heavy">Save as HEAVIEST</button><span id="wizheavy">not saved</span></div>
-<p><b>4. Lightest position.</b> The same way, to the lightest resistance, and save it. The bike stays there, ready for pedaling in the next step.</p>
-<div class="row"><button data-w="light">Save as LIGHTEST</button><span id="wizlight">not saved</span></div>
-<p><b>5. Speed sensor</b> (optional). Press Start counting, pedal exactly 10 full turns, then stop.</p>
-<div class="row"><button data-w="pedalstart">Start counting</button><button data-w="pedaldone">I have done 10</button><span id="wizpulses">not counted</span></div>
-<p>Distance counted for one pedal turn, in cm (500 is typical): <input type="number" id="wizdist" min="50" max="2000" style="width:6rem"></p>
-<div class="row"><button data-w="finish">Finish and save</button><button data-w="cancel">Cancel setup</button></div>
+<div id="recalbox" class="box">
+<h2>Calibration</h2>
+<p class="big" id="calstat">...</p>
+<div id="calrep" class="box" hidden></div>
+<p class="help">Teaches the bike how far the resistance motor can travel. Needed once, and again after changing the safety limits or after a repair.</p>
+<button id="recal">Recalibrate...</button>
+<div id="calask" hidden>
+<p>1. Nobody on the bike, and hands clear: the motor moves through its whole range.</p>
+<div id="calpwr"><p>2. Check the motor power, 30 to 100 %: <input type="number" id="c_pwr" min="30" max="100"></p>
+<p class="help">Too low and the motor does not move. Too high can strain it if its supply is above 8 V. This is saved as the motor power of the bike.</p></div>
+<div class="row"><button id="calgo">Continue</button><button id="calno" class="secondary">Close</button></div>
+<p class="help" id="recalhelp">Then confirm at the bike. It starts 10 seconds later and takes about a minute.</p>
 </div>
 </div>
 <div class="box">
 <h2>Button and passwords</h2>
-<p class="help">Part of setup: during setup these are saved by 'Finish and save'. Later, change them here and confirm at the bike.</p>
+<p class="help">Part of setup: during first-time setup (bottom of the page) these are saved by 'Finish and save'. Later, change them here and confirm at the bike.</p>
 <p>Push button fitted <select id="o_btn"><option value="1">yes</option><option value="0">no</option></select> <span id="o_seen" class="help"></span></p>
 <p>New password for the Bike-Setup network, 8 or more characters (empty = no change) <input type="password" id="o_apPass" maxlength="63" autocomplete="new-password"> <span id="o_apDef" class="help"></span></p>
 <p>New password for this page, user name bike (empty = no change) <input type="password" id="o_webPass" maxlength="32" autocomplete="new-password"> <label><input type="checkbox" id="o_webOff"> remove the page password</label> <span id="o_webPw" class="help"></span></p>
@@ -2822,13 +2827,6 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 <div id="fields2">Loading the settings...</div>
 <button id="saveApps" disabled>Save app settings</button>
 </div>
-<div id="calrep" class="box" hidden></div>
-<div id="recalbox" class="box">
-<h2>Recalibrate</h2>
-<p class="help">Teaches the bike how far the resistance motor can travel. The motor moves through its whole range, so keep clear of the bike and make sure nobody is on it. Do this after changing the safety limits or after any repair. After you confirm at the bike, the bike restarts and waits 10 seconds (the light blinks fast; press the button or turn the knob to cancel). Then the motor moves through its whole range, which takes about a minute. This page disconnects meanwhile and reconnects by itself, and shows the result below.</p>
-<button id="recal">Recalibrate...</button>
-<p class="help" id="recalhelp">This also has to be confirmed at the bike.</p>
-</div>
 <div class="box">
 <h2>Live log</h2>
 <p class="help">Everything the bike prints on its serial monitor. The motor lines pause while the motor moves and catch up afterwards.</p>
@@ -2837,7 +2835,7 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 <input type="text" id="cmd" maxlength="32" placeholder="Type a command, e.g. help" autocapitalize="off" autocorrect="off" spellcheck="false" style="flex:1;min-width:8rem;font-size:1.05rem;padding:.5rem">
 <button id="cmdsend" type="submit">Send</button>
 </form>
-<p class="help">The same commands as the serial monitor ('help' lists them; note that h alone moves the motor to the high limit). Changing the safety limits and recalibrating are not done from here: use the boxes above, which are confirmed at the bike. Up arrow repeats the last command.</p>
+<p class="help">The same commands as the serial monitor ('help' lists them; note that h alone moves the motor to the high limit). Changing the safety limits and recalibrating are not done with commands: use the boxes above, which are confirmed at the bike. Up arrow repeats the last command.</p>
 <div class="row">
 <button id="logclear" class="secondary" type="button">Clear</button>
 <a href="/log.txt"><button class="secondary" type="button">Download</button></a>
@@ -2849,12 +2847,67 @@ pre{background:#101418;color:#d6e2ee;font-size:.78rem;line-height:1.25;padding:.
 <p class="help">To change the Wi-Fi network, hold the button while switching the bike on, then join the Bike-Setup network with a phone.</p>
 <button id="restart" class="secondary">Restart the bike</button>
 </div>
+<div id="wizbox" class="box">
+<h2>First-time setup and factory reset</h2>
+<div id="wizintro">
+<p class="help"><b>Optional.</b> A standard bike calibrates itself on its first start and needs no setup. Run this only if your motor, sensor, knob or magnets differ. Nobody should be on the bike. You confirm at the bike before anything moves.</p>
+<p class="help">Factory reset erases the setup, the limits and the calibration. Wi-Fi and the motor power are kept.</p>
+<div class="row"><button id="wizstart">Start setup</button><button id="wizreset">Factory reset...</button></div>
+</div>
+<div id="wizsteps" hidden>
+<p><b>1. Position sensor.</b> It reads <b id="wizpot">-</b>. It should be between 150 and 3800 and change when the motor moves.</p>
+<p><b>2. Knob.</b> Press Start, turn the knob a few clicks clockwise, then press 'I turned it'. After that the knob moves the motor in small steps.</p>
+<div class="row"><button data-w="knobstart">Start</button><button data-w="knobdone">I turned it</button><span id="wizknob">not checked</span></div>
+<p><b>3. Heaviest position</b> (leave 3 and 4 to keep the standard range). Get close with the buttons, then fine tune with the knob (clockwise = heavier on a standard bike). Stop a little short of where the mechanism hits its stop, and save.</p>
+<div class="row"><button data-w="A">&lt;&lt; big</button><button data-w="a">&lt; small</button><button data-w="b">small &gt;</button><button data-w="B">big &gt;&gt;</button></div>
+<div class="row"><button data-w="heavy">Save as HEAVIEST</button><span id="wizheavy">not saved</span></div>
+<p><b>4. Lightest position.</b> The same way, to the lightest resistance, and save it. The bike stays there, ready for pedaling in the next step.</p>
+<div class="row"><button data-w="light">Save as LIGHTEST</button><span id="wizlight">not saved</span></div>
+<p><b>5. Speed sensor</b> (optional). Press Start counting, pedal exactly 10 full turns, then stop.</p>
+<div class="row"><button data-w="pedalstart">Start counting</button><button data-w="pedaldone">I have done 10</button><span id="wizpulses">not counted</span></div>
+<p>Distance counted for one pedal turn, in cm (500 is typical): <input type="number" id="wizdist" min="50" max="2000" style="width:6rem"></p>
+<div class="row"><button data-w="finish">Finish and save</button><button data-w="cancel">Cancel setup</button></div>
+</div>
+</div>
 </main>
+<div id="bar" role="status">
+<div id="conn" class="box bad" hidden>Lost connection to the bike. It may be restarting, or busy moving the motor. This page reconnects by itself.</div>
+<div id="fault" class="box bad" hidden></div>
+<div id="calnow" class="box warn" hidden>
+<div class="big" id="caltitle"></div>
+<p id="caltext"></p>
+<button id="calcancel" class="secondary">Cancel</button>
+</div>
+<div id="pending" class="box warn" hidden>
+<div class="big" id="ptitle"></div>
+<p id="ptext"></p>
+<button id="cancel" class="secondary">Cancel</button>
+</div>
+<div id="result" class="box" hidden><p id="rtext"></p><button id="rok" class="secondary">OK</button></div>
+</div>
 <script>
 const $=id=>document.getElementById(id);
-let schema=[],lastShown='',lastPot=null;
+let schema=[],lastShown='',lastPot=null,lastState=null,localMsg='',calEnd=0,wizOn=false;
 const limit=()=>window.AbortSignal&&AbortSignal.timeout?AbortSignal.timeout(15000):undefined;
 async function getJson(url,opts){const r=await fetch(url,opts||{signal:limit()});return r.json();}
+// Messages are shown in a bar at the bottom of the screen, so they are seen wherever the page is scrolled to
+function fit(){document.body.style.paddingBottom=$('bar').offsetHeight+'px';}
+function showResult(text,ok){$('result').hidden=!text;$('rtext').textContent=text||'';$('result').className='box '+(ok?'ok':'bad');fit();}
+function say(text){localMsg=text||'';showResult(localMsg,false);}
+// The countdown runs here too: the bike does not answer while it calibrates
+function showCal(){
+  const on=calEnd>0,left=Math.ceil((calEnd-Date.now())/1000);
+  $('calnow').hidden=!on;
+  if(on){
+    $('caltitle').textContent=left>0?('Calibration starts in '+left+(left===1?' second':' seconds')):'Calibrating now';
+    $('caltext').textContent=left>0?('Keep clear of the bike. Do not press the button again: that cancels it (so does turning the knob).'):'The motor is moving: keep clear. The result is shown here when it is done, usually within a minute.';
+    $('calcancel').hidden=left<=0;
+  }
+  fit();
+}
+setInterval(()=>{if(calEnd)showCal();},500);
+const calQuiet=()=>calEnd>0&&Date.now()>calEnd&&Date.now()<calEnd+12000;
+function lost(){$('conn').hidden=calEnd>0&&Date.now()<calEnd+120000;fit();}
 function buildFields(){
   $('fields').textContent='';$('fields2').textContent='';
   for(const s of schema){
@@ -2878,6 +2931,7 @@ function fmtUp(sec){const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60);ret
 async function poll(){
   try{
     const s=await getJson('/api/state');
+    lastState=s;calEnd=s.calIn>=0?Date.now()+s.calIn*1000:0;showCal();
     $('conn').hidden=true;
     lastPot=s.pot;$('pot').textContent=s.pot;
     $('st_speed').textContent=s.kmh.toFixed(1)+' km/h';
@@ -2891,7 +2945,7 @@ async function poll(){
     $('st_extra').textContent='Free memory '+s.heap+' bytes. Address '+s.ip+'. Firmware '+s.fw+'.';
     showGrade(s.grade);
     $('fault').hidden=!s.fault;
-    if(s.fault)$('fault').textContent='The motor has been stopped because of a problem (see the log below). To clear it: '+s.faultHint+'.';
+    if(s.fault)$('fault').textContent='The motor has been stopped because of a problem (see the log on this page). To clear it: '+s.faultHint+'.';
     $('pending').hidden=!s.pending;
     if(s.pending){
       if(s.how==='either'){
@@ -2905,13 +2959,16 @@ async function poll(){
         $('ptext').textContent='Press it once to confirm. '+s.secs+' seconds left. Nothing is changed unless you press it.';
       }
     }
-    if(s.how==='knob'){$('confirmhelp').textContent='Changes to the safety limits must be confirmed by turning the knob on the bike.';$('recalhelp').textContent='This also has to be confirmed by turning the knob on the bike.';}
-    else{$('confirmhelp').textContent='Changes to the safety limits must be confirmed by pressing the button on the bike.';$('recalhelp').textContent='This also has to be confirmed by pressing the button on the bike.';}
-    $('save').disabled=s.pending||!schema.length;$('saveApps').disabled=!schema.length;$('recal').disabled=s.pending;
+    if(s.how==='knob'){$('confirmhelp').textContent='Changes to the safety limits must be confirmed by turning the knob on the bike.';$('recalhelp').textContent='Then confirm by turning the knob on the bike. It starts 10 seconds later and takes about a minute.';}
+    else{$('confirmhelp').textContent='Changes to the safety limits must be confirmed by pressing the button on the bike.';$('recalhelp').textContent='Then press the button on the bike once to confirm. It starts 10 seconds later and takes about a minute.';}
+    $('save').disabled=s.pending||!schema.length;$('saveApps').disabled=!schema.length;$('recal').disabled=$('calgo').disabled=s.pending||s.calIn>=0;
+    $('calstat').textContent=s.calibrated?('Calibrated. Low end '+s.cal[0]+', high end '+s.cal[1]+'.'):'Not calibrated yet: the resistance motor stays off.';$('calpwr').hidden=s.opt.ctrl!==2;
     showOpts(s.opt);$('o_save').hidden=s.wiz.on;$('o_save').disabled=s.pending;
     const w=s.wiz;
     $('wizintro').hidden=w.on;$('wizsteps').hidden=!w.on;
     $('recalbox').hidden=w.on;$('wizstart').disabled=s.pending;$('wizreset').disabled=s.pending;
+    if(w.on&&!wizOn)$('wizbox').scrollIntoView({behavior:'smooth'});
+    wizOn=w.on;
     if(w.on){
       $('wizpot').textContent=s.pot;
       $('wizlight').textContent=w.light>=0?('saved at '+w.light):'not saved';
@@ -2923,19 +2980,19 @@ async function poll(){
     const cr=$('calrep');
     if(s.calReport){cr.hidden=false;cr.textContent='Last calibration: '+s.calReport;cr.className='box '+(s.calOk?'ok':'bad');}
     else{cr.hidden=true;}
-    const r=$('result');
-    if(s.result){
-      r.hidden=false;r.textContent=s.result;r.className='box '+(s.ok?'ok':'bad');
-      if(s.ok&&s.result!==lastShown){lastShown=s.result;await loadSchema();}
-    }else{r.hidden=true;lastShown='';}
-  }catch(e){$('conn').hidden=false;}
+    if(!localMsg)showResult(s.result,s.ok);
+    if(!s.result)lastShown='';
+    else if(s.ok&&s.result!==lastShown){lastShown=s.result;await loadSchema();}
+    fit();
+  }catch(e){lost();}
 }
 async function stage(body){
+  say('');
   try{
     const r=await getJson('/api/stage',{method:'POST',body:body});
-    if(!r.ok){const x=$('result');x.hidden=false;x.className='box bad';x.textContent=r.message;}
+    if(!r.ok){say(r.message);}
     poll();
-  }catch(e){$('conn').hidden=false;}
+  }catch(e){lost();}
 }
 async function save(){
   if(!confirm('Change the safety limits? You will then need to confirm at the bike.'))return;
@@ -2950,27 +3007,35 @@ function showGrade(g){
   $('gradenormal').hidden=$('gradehelp').hidden=!g.knob;
 }
 async function makeNormal(){
+  say('');
   try{
     const r=await getJson('/api/normal',{method:'POST'});
     if(r.ok){const f=$('f_grdAdj');if(f)f.value=r.value;}
-    else{const x=$('result');x.hidden=false;x.className='box bad';x.textContent=r.message;}
+    else{say(r.message);}
     poll();
-  }catch(e){$('conn').hidden=false;}
+  }catch(e){lost();}
 }
 async function saveApps(){
+  say('');
   const body=new URLSearchParams();
   for(const s of schema)if(s.group===1)body.append(s.key,$('f_'+s.key).value);
   try{
     const r=await getJson('/api/save',{method:'POST',body:body});
-    if(!r.ok){const x=$('result');x.hidden=false;x.className='box bad';x.textContent=r.message;}
+    if(!r.ok){say(r.message);}
     poll();
-  }catch(e){$('conn').hidden=false;}
+  }catch(e){lost();}
 }
+function askRecal(){
+  if(lastState)$('c_pwr').value=lastState.opt.pwr;
+  $('calask').hidden=false;$('recal').hidden=true;
+}
+function closeRecal(){$('calask').hidden=true;$('recal').hidden=false;}
 async function recal(){
-  if(!confirm('The resistance motor will move through its whole range. Is the bike clear, with nobody on it?'))return;
   const body=new URLSearchParams();
   body.append('action','recal');
+  if(!$('calpwr').hidden)body.append('pwr',$('c_pwr').value);
   await stage(body);
+  if(!localMsg)closeRecal();
 }
 const optKeys=['ctrl','btn','pwr','minUp','minDn','tauUp','tauDn'];
 let optShown='',seenShown=false;
@@ -2989,12 +3054,13 @@ function optBody(body){
 }
 function clearPasswords(){$('o_apPass').value='';$('o_webPass').value='';$('o_webOff').checked=false;}
 async function saveOpts(){
+  say('');
   const body=new URLSearchParams();optBody(body);
   try{
     const r=await getJson('/api/opts',{method:'POST',body:body});
-    if(!r.ok)alert(r.message);else clearPasswords();
+    if(!r.ok)say(r.message);else clearPasswords();
     await poll();
-  }catch(e){$('conn').hidden=false;}
+  }catch(e){lost();}
 }
 $('o_save').addEventListener('click',saveOpts);
 let wizBusy=false;
@@ -3004,16 +3070,19 @@ async function wiz(action){
   if(action==='finish'){if($('wizdist').value)body.append('dist',$('wizdist').value);optBody(body);}
   try{
     const r=await getJson('/api/wiz',{method:'POST',body:body});
-    const x=$('result');
-    if(!r.ok){x.hidden=false;x.className='box bad';x.textContent=r.message;alert(r.message);}
-    else if(r.message&&action.length>1){if(action==='finish')clearPasswords();alert(r.message);}
+    if(!r.ok)say(r.message);
+    else{
+      localMsg='';
+      if(action==='finish')clearPasswords();
+      if(r.message&&action.length>1&&!/^(start|reset|finish|cancel)$/.test(action)){localMsg=r.message;showResult(r.message,true);}
+    }
     await poll();
-  }catch(e){$('conn').hidden=false;}
+  }catch(e){lost();}
   wizBusy=false;
 }
 document.querySelectorAll('[data-w]').forEach(b=>b.addEventListener('click',()=>wiz(b.dataset.w)));
 $('wizstart').addEventListener('click',()=>wiz('start'));
-$('wizreset').addEventListener('click',()=>{if(confirm('Erase the setup, limits and calibration of this bike? Wi-Fi details are kept.'))wiz('reset');});
+$('wizreset').addEventListener('click',()=>{if(confirm('Erase the setup, limits and calibration of this bike? Wi-Fi details and the motor power are kept.'))wiz('reset');});
 let logNext=0,logBusy=false;const dec=new TextDecoder();
 async function pollLog(){
   if(logBusy)return;logBusy=true;
@@ -3034,19 +3103,22 @@ async function pollLog(){
   logBusy=false;
 }
 $('save').addEventListener('click',save);
-$('recal').addEventListener('click',recal);
+$('recal').addEventListener('click',askRecal);
+$('calgo').addEventListener('click',recal);
+$('calno').addEventListener('click',closeRecal);
+$('rok').addEventListener('click',async()=>{say('');try{await getJson('/api/cancel',{method:'POST',body:new URLSearchParams({seen:'1'})});}catch(e){}poll();});
 $('saveApps').addEventListener('click',saveApps);
 $('gradenormal').addEventListener('click',makeNormal);
-$('cancel').addEventListener('click',async()=>{try{await getJson('/api/cancel',{method:'POST'});}catch(e){}poll();});
+for(const c of ['cancel','calcancel'])$(c).addEventListener('click',async()=>{try{await getJson('/api/cancel',{method:'POST'});}catch(e){}poll();});
 $('logclear').addEventListener('click',()=>{$('log').textContent='';});
 $('restart').addEventListener('click',async()=>{
   if(!confirm('Restart the bike now?'))return;
   try{await getJson('/api/exit',{method:'POST'});}catch(e){}
-  $('conn').hidden=false;
+  $('conn').hidden=false;fit();
 });
 
 var cmdHist=[],cmdAt=0;
-function cmdErr(m){const x=$('result');x.hidden=false;x.className='box bad';x.textContent=m;}
+function cmdErr(m){say(m);}
 $('cmdform').addEventListener('submit',async function(e){
   e.preventDefault();
   const t=$('cmd').value.trim();if(!t)return;
@@ -3061,7 +3133,7 @@ $('cmd').addEventListener('keydown',function(e){
 });
 // One request at a time: the bike has little memory and answers one browser after the other. Nothing is asked while the page is hidden.
 async function refresh(){
-  if(!document.hidden){
+  if(!document.hidden&&!calQuiet()){
     if(!schema.length)try{await loadSchema();}catch(e){}
     await poll();await pollLog();
   }
@@ -3529,6 +3601,15 @@ void expirePendingIfDue() {
   }
 }
 
+extern uint32_t recalAt;
+void recalCancel(const char* where);
+// While a confirmed recalibration counts down, nothing else may be started from the page
+bool refusedForRecal() {
+  if (!recalWaiting) return false;
+  sendError("The bike is about to recalibrate. Wait until it is done, or cancel it first.");
+  return true;
+}
+
 extern int wizLight, wizHeavy, wizKnob, wizPulses;
 extern long wizPulseBase;
 
@@ -3567,6 +3648,7 @@ void handleState() {
     << ",\"calReport\":\"" << jsonEscape(calReportText.c_str()) << "\""
     << ",\"calOk\":" << (calReportOk ? "true" : "false")
     << ",\"calibrated\":" << (calibrated ? "true" : "false")
+    << ",\"calIn\":" << String(recalWaiting ? (int)((recalAt - now + 999) / 1000) : -1)
     << ",\"cal\":[" << String(calMin) << "," << String(calMax) << "]"
     << ",\"kmh\":" << String(speedMs * 3.6f, 1)
     << ",\"cad\":" << String(cadence, 0)
@@ -3591,8 +3673,16 @@ void handleState() {
 // The page sends the new values; they are checked and then WAIT for the button on the bike.
 void handleStage() {
   setupTouch();
+  if (refusedForRecal()) return;
   if (editMode != EDIT_NONE) { sendError("The limits are being edited at the bike right now. Finish or cancel that first."); return; }
   if (webServer.hasArg("action") && webServer.arg("action") == "recal") {     // a recalibration request
+    int power = 0;                                     // the page asks for the motor power first: too little and nothing moves
+    if (webServer.hasArg("pwr")) {
+      const String p = webServer.arg("pwr");
+      power = isIntString(p) ? p.toInt() : 0;
+      if (power < 30 || power > 100) { sendError("Motor power must be 30 to 100 percent."); return; }
+    }
+    recalPower = power;
     beginPending(PEND_RECAL);
     BikeLog.println("Web: a recalibration is waiting for confirmation at the bike.");
     sendJson(200, String("{\"ok\":true,\"message\":\"") + jsonEscape(confirmInstruction().c_str()) + "\"}");
@@ -3691,6 +3781,12 @@ void handleSaveApps() {
 
 void handleCancel() {
   setupTouch();
+  if (webServer.hasArg("seen")) {                      // OK was pressed on a message: do not show it again
+    lastResult = "";
+    sendJson(200, "{\"ok\":true}");
+    return;
+  }
+  if (recalWaiting) recalCancel("on the web page");
   if (pendingActive) {
     pendingActive = false;
     lastResult = "Cancelled. Nothing was changed.";
@@ -3739,6 +3835,7 @@ bool webCmdAllowed(const String& c, String* why) {
 
 void handleCmd() {
   setupTouch();
+  if (refusedForRecal()) return;
   String line = webServer.arg("line");
   line.trim();
   if (line.length() == 0 || line.length() > 32) { sendError("Please type a command (up to 32 characters)."); return; }
@@ -3748,6 +3845,7 @@ void handleCmd() {
   if (webCmdWaiting) { sendError("The bike is still busy with the previous command. Try again in a moment."); return; }
   if (line == "c") {                                    // recalibration: only after confirmation at the bike
     if (editMode != EDIT_NONE) { sendError("The limits are being edited at the bike right now. Finish or cancel that first."); return; }
+    recalPower = 0;
     beginPending(PEND_RECAL);
     BikeLog.println("Web: a recalibration is waiting for confirmation at the bike.");
     sendJson(200, String("{\"ok\":true,\"message\":\"") + jsonEscape(confirmInstruction().c_str()) + "\"}");
@@ -3824,7 +3922,7 @@ void wizardStart() {
   wizKnobBase = wizMoveBase = currentDetent();
   wizLastUse = millis();
   wizardActive = true;
-  lastResult = "Setup started. Follow the steps under 'First-time setup'.";
+  lastResult = "Setup started. Follow the steps under 'First-time setup', at the bottom of the page.";
   lastResultOk = true;
   BikeLog.println("Setup wizard: started (confirmed at the bike).");
 }
@@ -3903,18 +4001,20 @@ const char* wizardFinish() {
   return nullptr;
 }
 
+// Everything back to a new bike, except what belongs to this bike's surroundings: the Wi-Fi details and the motor power (it
+// depends on the motor supply; back at 40 % the motor might not move, and the calibration after the reset would fail).
 void factoryReset() {
   prefs.begin("bikecfg", false);
   for (int i = 0; i < N_SETTINGS; i++) prefs.remove(SETTINGS[i].key);
   const char* extra[] = { "motorPol", "knobDir", "resRises", "ppr10", "distCm", "wizVer", "calFresh", "calReq",
-                          "ctrl", "knobBtn", "pwr", "minUp", "minDn", "tauUp", "tauDn", "apPass", "webPass" };
+                          "ctrl", "knobBtn", "minUp", "minDn", "tauUp", "tauDn", "apPass", "webPass" };
   for (const char* k : extra) prefs.remove(k);
   prefs.end();
   resetLag();
   prefs.begin("motorcal", false);
   prefs.clear();
   prefs.end();
-  restartNow("factory reset (the Wi-Fi details are kept)");
+  restartNow("factory reset (the Wi-Fi details and the motor power are kept)");
 }
 
 BikeOptions pendingOpts;
@@ -3978,6 +4078,7 @@ void applyOptions(const BikeOptions& o) {
 
 void handleOptions() {
   setupTouch();
+  if (refusedForRecal()) return;
   if (wizardActive) { sendError("Setup is running: the options are saved by 'Finish and save'."); return; }
   if (editMode != EDIT_NONE) { sendError("The limits are being edited at the bike right now. Finish or cancel that first."); return; }
   BikeOptions o;
@@ -3990,6 +4091,7 @@ void handleOptions() {
 
 void handleWizard() {
   setupTouch();
+  if (refusedForRecal()) return;
   String a = webServer.arg("action");
   String msg;
   if (a == "start" || a == "reset") {
@@ -4096,8 +4198,8 @@ void applyPendingSettings() {
              + ". The bike will work between " + String(softMinBound()) + " and " + String(softMaxBound()) + ".";
   if (changed) {
     msg += calibrated
-      ? " Because the limits changed, please recalibrate the bike (the Recalibrate section of this page)."
-      : " Please calibrate the bike before riding (the Recalibrate section of this page).";
+      ? " Because the limits changed, please recalibrate the bike (Calibration, at the top of this page)."
+      : " Please calibrate the bike before riding (Calibration, at the top of this page).";
   }
   lastResult = msg;
   lastResultOk = true;
@@ -4105,9 +4207,16 @@ void applyPendingSettings() {
   BikeLog.printf("Web: settings saved. Hard limits %d..%d, allowances %d (low) and %d (high).\n", hardPotMin, hardPotMax, allowLow, allowHigh);
 }
 
-// Recalibrate from the page. The motor is NEVER moved while the Wi-Fi is running. Instead the request is stored and the
-// bike restarts; the calibration then runs at the start of that session, before any radio is started
-// (see runBootCalibration()).
+// Recalibrate from the page, without a restart. After the confirmation the bike warns for 10 seconds: the motor is off, the
+// light blinks slowly and the page counts down. Then the calibration runs. It does not return to loop() before it is done,
+// so no web request is answered while the motor moves.
+const uint32_t RECAL_WARN_MS   = 10000;
+const uint32_t RECAL_IGNORE_MS = 1000;      // the end of the confirming press or turn (or a double press) must not cancel
+uint32_t recalAt = 0;                       // when the motor starts
+int32_t  recalDetent = 0;                   // knob position: turning it from here cancels
+uint32_t recalDownAt = 0;                   // the button is down since (0 = it is up)
+bool     recalSeenUp = false;               // the button has been up since the confirmation
+
 void runRecalibrationRequest() {
   pendingActive = false;
 
@@ -4121,8 +4230,81 @@ void runRecalibrationRequest() {
     return;
   }
 
-  setFlag("calReq");
-  restartNow("recalibration requested from the web page (it runs after this restart, before any radio is started)");
+  if (editMode != EDIT_NONE) editCancel();
+  stopMotor();
+  recalWaiting = true;
+  recalAt = millis() + RECAL_WARN_MS;
+  recalDetent = currentDetent();
+  recalDownAt = 0;
+  recalSeenUp = false;
+  lastResult = "";
+  pinMode(PIN_STATUS_LED, OUTPUT);
+  ledPendingShown = false;
+  setupTouch();
+  BikeLog.printf("Recalibration confirmed. The motor will move in 10 seconds: keep clear of the bike. To cancel, %s.\n",
+                 knobHasButton ? "press the button" : "turn the knob");
+}
+
+void recalCancel(const char* where) {
+  recalWaiting = false;
+  digitalWrite(PIN_STATUS_LED, LOW);
+  lastDetent = currentDetent();                        // the cancelling turn must not also move the resistance
+  swallowPress = digitalRead(PIN_ENC_SW) == LOW;       // and neither must the cancelling press
+  if (calibrated && !fault) resetControlState(target);
+  lastResult = String("The calibration was cancelled ") + where + ". Nothing was changed.";
+  lastResultOk = false;
+  BikeLog.printf("Calibration cancelled %s.\n", where);
+}
+
+void recalRun() {
+  recalWaiting = false;
+  digitalWrite(PIN_STATUS_LED, HIGH);
+  if (recalPower && recalPower != motorPowerPct) {
+    motorPowerPct = recalPower;
+    prefs.begin("bikecfg", false);
+    prefs.putInt("pwr", motorPowerPct);
+    prefs.end();
+    BikeLog.printf("Motor power is now %d percent.\n", motorPowerPct);
+  }
+  calibrated = loadCalibration();                      // the previous calibration, for comparison
+  const bool ok = calibrate();
+  const String text = calibrationText(ok);
+  if (ok) {
+    resetLag();                                        // start learning the start-up lag afresh
+    resetControlState((potMin + potMax) / 2.0f);       // then the motor goes to mid-range
+    ledSolidUntil = millis() + 2000;
+  } else {
+    BikeLog.println("The calibration did not finish and was not changed.");
+    calibrated = loadCalibration();                    // keep working with the previous calibration, if there was one
+    if (calibrated) resetControlState(readPot());
+  }
+  digitalWrite(PIN_STATUS_LED, LOW);
+  lastDetent = currentDetent();
+  swallowPress = digitalRead(PIN_ENC_SW) == LOW;       // a press during the calibration means nothing afterwards
+  storeCalReport(ok, text);
+  lastResult = String(ok ? "Calibration finished. " : "The calibration did not finish. ") + text;
+  lastResultOk = ok;
+  setupTouch();
+}
+
+// Called every pass of loop(). Returns true while the countdown has the bike to itself (or the calibration just ran).
+bool recalStep(uint32_t now) {
+  if (!recalWaiting) return false;
+  const bool down = (digitalRead(PIN_ENC_SW) == LOW);
+  if (!down) { recalSeenUp = true; recalDownAt = 0; }
+  if ((int32_t)(recalAt - now) > (int32_t)(RECAL_WARN_MS - RECAL_IGNORE_MS)) {
+    recalDetent = currentDetent();
+    if (down) recalSeenUp = false;
+  } else if (abs((int)(currentDetent() - recalDetent)) >= 1) {
+    recalCancel("at the bike");
+    return true;
+  } else if (down && recalSeenUp) {
+    if (recalDownAt == 0) recalDownAt = now | 1;
+    else if (now - recalDownAt >= 30) { recalCancel("at the bike"); return true; }
+  }
+  digitalWrite(PIN_STATUS_LED, ((now / 400) % 2) == 0 ? HIGH : LOW);
+  if ((int32_t)(now - recalAt) >= 0) recalRun();
+  return true;
 }
 
 void wizardStart();
@@ -4190,7 +4372,7 @@ void webServerStart() {
 // Normal mode is only served while the motor is not moving. A web request can hold the program up for seconds (a slow
 // phone, a weak signal), and the motor is stopped by this same program: it must not be left running meanwhile.
 bool webMotorIdle() {
-  if (wizardActive || !calibrated || fault) return true;   // the motor is off in these cases
+  if (wizardActive || !calibrated || fault || recalWaiting) return true;   // the motor is off in these cases
   return controlMode == CONTROL_FULLSPEED ? state == ST_IDLE : holding;
 }
 
@@ -4490,13 +4672,12 @@ void setup() {
     setupModeBegin();
     return;                                     // no motor control, no Bluetooth in this session
   }
-  // Calibration before any radio is started: asked for on the web page, or once by itself on a bike that has none yet.
+  // A bike that has no calibration yet calibrates itself once, before any radio is started.
   // The one-time run is skipped if the sensor reads at its very end (nothing connected, or a wiring fault).
-  const bool asked = bootCalibrationRequested();
   const int  potNow = readPot();
   const bool firstStart = !hasSavedCalibration() && potNow > ADC_GUARD && potNow < 4095 - ADC_GUARD;
-  if (asked || firstStart) {
-    if (calibrationCountdown(asked ? "A recalibration was requested from the web page." : "First start: the bike calibrates itself once.")) {
+  if (firstStart) {
+    if (calibrationCountdown("First start: the bike calibrates itself once.")) {
       runBootCalibration();
     } else {
       BikeLog.println("Calibration cancelled at the bike.");
@@ -4851,6 +5032,7 @@ void loop() {
 #if ENABLE_WEB
   webLoop(now);                          // the web page (only while the motor is idle). A restart or a confirmation can happen in here
   now = millis();
+  if (recalStep(now)) return;            // a recalibration is counting down: the motor stays off, a press or a turn cancels
 #endif
 
   // ---- Button ----
@@ -4863,6 +5045,10 @@ void loop() {
 #if ENABLE_WEB
   if (wizardActive) { pendingClick = false; longHandled = true; btnWasDown = btnDown; }   // during setup a press only proves the button
 #endif
+  if (swallowPress) {                    // this press cancelled a recalibration: it does nothing else
+    pendingClick = false; longHandled = true; btnWasDown = btnDown;
+    if (!btnDown) swallowPress = false;
+  }
   if (btnDown && !btnWasDown) {          // pressed
     btnDownAt = now;
     longHandled = false;

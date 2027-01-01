@@ -44,3 +44,5 @@ A summary written from the working conversation, not a transcript. Order is appr
     A grade or resistance now counts as the request.
 20. **NimBLE (r48).** A lighter Bluetooth library. It leaves about 90 kB free instead of about 20 kB. People who compile the
     sketch themselves have to install it.
+21. **Calibration on the page (r49).** One confirmation, a countdown, no restart; the motor power is asked first. The top of the page
+    shows whether the bike is calibrated, messages stay in view, and a factory reset keeps the motor power.

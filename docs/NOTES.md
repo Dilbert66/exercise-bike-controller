@@ -118,9 +118,18 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   the bike had confirmed its replies. The log now shows such gaps and replies that fail ("BLE check").
 - On the next ride all 71 logged grades were refused with "control not permitted": the app had not asked for control (again).
   r47 takes a grade or resistance as the request. Passes the simulation; not needed on the ride after it, so NOT YET SEEN working on the bike.
-- r48 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
+- r48 on the bike, 31 December 2026: 90 kB free with the app connected, settings and calibration kept. Recalibrating failed: a
+  second button press during the 10 s warning cancelled it, and a factory reset had put the motor power back to 40 %, which did
+  not move the motor (1725 to 1725).
+- r49 recalibrates without a restart, with the radios on. It asks for the motor power first, counts down on the page, and a factory
+  reset keeps the motor power. Two samples in a row must now show a preset limit before a sweep ends, as the radio can make
+  one reading dip. Passes the simulation (`tests/recal.inc`) and a check of the page with a made-up bike. On the bike,
+  31 December: motor power 92 was taken over, no restart, no faults, 89 kB free. Result 225 to 2655: the reading fell smoothly to the
+  preset limit (200) at a steady speed, so neither a bad reading nor a mechanical stop ended it. An earlier web calibration gave
+  200 to 2630; the 379 to 2809 in between must have ended on a stall near 299 (379 minus the margin of 80), cause unknown.
+- r49 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
   `tests/stops.inc` and `tests/stopsave.inc` run in PWM mode, as on the bike; r39 fails the first in the
-  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r48 share three failures in `boot`,
+  way the bike's log shows. The other tests run in full-speed mode, because `tests/build.sh` selects it. Built for PWM, r39 to r49 share three failures in `boot`,
   `web` and `opts`, not studied; they look like checks written for full-speed mode.
 - Not compiled for ESP32-C3 (and the board does not fit it).
 

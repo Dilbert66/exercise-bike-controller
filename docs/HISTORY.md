@@ -51,5 +51,5 @@ A summary written from the working conversation, not a transcript. Order is appr
 24. **Fine tune per end (r52).** The low and the high end are set separately, and recalibrating keeps an end set by hand, since the motor can move past the lightest point.
 25. **Small moves (r53).** Moves of a few clicks often ended too high. They now use the full learned stop correction, are cut a little
     earlier, run for a minimum time and are never reversed by the dip in the reading.
-26. **Board rev E.** Pull-ups (R10, R11) on the knob signals and four test points (position signal, ground, 3.3 V, motor supply). The
+26. **Board rev E.** Knob connector (J2) moved 5 mm away from J1, pull-ups (R10, R11) on the knob signals and four test points (position signal, ground, 3.3 V, motor supply). The
     lid button (J3) is no longer called optional: a closed box needs it. The board has still not been built.

@@ -189,6 +189,7 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
 
 Board generator scripts (they contain paths from the cloud workspace) and early experiment sketches.
 Edit the board in KiCad from `hardware/kicad/`.
+After a change, regenerate `hardware/gerbers/` and then `hardware/gerbers.zip` (the same files, without the .gbrjob).
 
 ## Ideas, not done
 

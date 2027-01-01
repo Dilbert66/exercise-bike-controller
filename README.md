@@ -56,7 +56,7 @@ Before connecting anything:
 | Item | Notes |
 |---|---|
 | ESP32 WROOM development board, **30 pins**, 4 MB | ESP32-C3, S2 and S3 boards do not fit and are not supported |
-| Controller board | Zip the files in `hardware/gerbers/` and order from a PCB maker, or hand-wire it using `hardware/bike_perfboard_wiring.pdf` |
+| Controller board | Upload `hardware/gerbers.zip` to a PCB maker, or hand-wire it using `hardware/bike_perfboard_wiring.pdf` |
 | Components | See `hardware/bike_parts_list.pdf` |
 | Box | ABS, about 125 x 100 x 60 mm, with a button and LED on the lid |
 | Computer and USB **data** cable | For installing the firmware |

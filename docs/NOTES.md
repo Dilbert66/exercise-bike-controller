@@ -1,4 +1,25 @@
-# Project notes (as of 31 December 2026)
+# Project notes
+
+Read this file (rules, current state, open issues) and [HISTORY.md](HISTORY.md) (how it got here) before changing anything. Paths are from the
+top folder of the project.
+
+## Build and test
+
+- Firmware: `exercise_bike_controller/exercise_bike_controller.ino` (the only source). Raise `FIRMWARE_TAG` in it on every release.
+- Compile check without hardware: `tests/check.sh`
+- Installer: `tools/build.sh` compiles the firmware into `web/firmware` (needs arduino-cli, Arduino-ESP32 core 3.3.13 and the library
+  NimBLE-Arduino 2.6.1; the versions are also in `.github/workflows/build.yml`). GitHub runs it on every push to `main`, so the copy in the
+  repository can be older than the published one.
+
+## Keep these behaviors
+
+- Safety limits, recalibration, options/password changes, setup start and factory reset need confirmation at the bike.
+- The motor is never left running while a web request blocks.
+- The motor only calibrates after a cancelable 10 s warning. On a new bike this happens at the start, before the radios; a recalibration
+  runs in the same session, without answering web requests while the motor moves.
+- Fine tune may move the ends past the calibrated ones, but never past the hard limits minus their allowances. It starts only after a
+  press at the bike.
+- Wi-Fi setup never interrupts a ride.
 
 ## Goal
 

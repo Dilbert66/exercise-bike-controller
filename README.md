@@ -20,7 +20,7 @@ QZ is a separate project by cagnulein, with its own licence and support. For dow
 
 ## Project status: read this first
 
-- This is a **hobby prototype**. The firmware (r38) has been developed with one Echelon Connect bike and a bench rig. **The circuit board has not yet been built or tested.**
+- This is a **hobby prototype**. The firmware has been developed with one Echelon Connect bike and a bench rig. **The circuit board has not yet been built or tested.**
 - Other bikes, including other Echelon models, may use different wiring. **Check yours with a meter before plugging in.**
 - **Power figures are estimates.** The bike has no power meter.
 - Expect to lose the original console's functions. Fitting this may void your warranty.
@@ -212,7 +212,7 @@ Shows what the bike is doing and accepts commands (type `help`). Use **Download*
 | `.github/workflows/` | Builds and publishes the install page on GitHub |
 | `hardware/` | KiCad project, Gerbers, schematics, parts list, perfboard wiring, enclosure sketches |
 | `tests/` | Compile check and simulation against stand-in libraries |
-| `docs/` | Notes for developers (start with [DEVELOPMENT.md](docs/DEVELOPMENT.md)), project notes, history, installer notes and pictures |
+| `docs/` | Notes for developers (start with [NOTES.md](docs/NOTES.md)), history, installer notes and pictures |
 | `COPYING.LESSER`, `COPYING` | Licence texts |
 
 ## How this was made

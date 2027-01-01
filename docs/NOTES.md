@@ -150,6 +150,9 @@ MOTOR_A 32, MOTOR_B 33, ENABLE 22, POT 34, ENC_A 18, ENC_B 19, ENC_SW 23, speed 
   bike, 1 January 2027 (pedals still): about 30 small moves in the low, middle and high part of the range, each one a single run,
   27 off at worst (r52: 66), no faults. The stop correction is per direction, not per position: upward moves ended 12 to 27 too high in the low
   and middle part, but mostly 10 to 20 too low near the high end. That is well inside `DEADBAND` (50), so not worth correcting.
+- r53 app ride (grades through Bluetooth, 1 January 2027): the log only kept about the last 90 seconds (735 m at 28 km/h). In it, nine moves for
+  hills and knob turns, each a single run, 16 off on average and 41 at worst (the largest upward knob turn), no faults and no hunting. Knob turns
+  were kept on top of the app's grade. Every logged app request was answered, and no reply failed.
 - After the r49 calibration, 14 moves between 10 and 90 % ended 9.5 counts off on average, 27 at worst (pedals still).
 - r53 passes `tests/check.sh`, the simulations (except the expected `jerk` case) and a real ESP32 compile. The new
   `tests/stops.inc` and `tests/stopsave.inc` run in PWM mode, as on the bike; r39 fails the first in the
